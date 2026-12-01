@@ -14,13 +14,13 @@
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.20.4",
-    "@codemirror/commands": "^6.11.1",
+    "@codemirror/commands": "^6.11.2",
     "@codemirror/language": "^6.13.1",
     "@codemirror/lint": "^6.9.8",
     "@codemirror/lsp-client": "^6.3.1",
-    "@codemirror/merge": "^6.12.3",
+    "@codemirror/merge": "^6.13.0",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.43.15",
+    "@codemirror/view": "^6.44.0",
     "@fontsource-variable/jetbrains-mono": "^5.3.0",
     "@preact/signals": "^2.11.4",
     "codemirror": "^6.0.2",
@@ -28,14 +28,14 @@
     "micromark": "^4.0.3",
     "micromark-extension-gfm": "^3.0.0",
     "preact": "^11.2.0",
-    "ts-fsrs": "^6.0.0",
+    "ts-fsrs": "^6.0.1",
     "web-tree-sitter": "0.27.2"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",
     "@playwright/test": "^1.65.1",
     "@preact/preset-vite": "^2.10.6",
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.11",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vitest": "^5.1.1"
