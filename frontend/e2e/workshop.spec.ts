@@ -12,6 +12,7 @@ import {
   type Page,
   test,
 } from "@playwright/test";
+import { todaysPuzzle } from "../src/calendar";
 import { GLIDE_MS } from "../src/helix/glide";
 import { charFor, DOUBLE_TAP_MS, LAYOUT } from "../src/keyboard";
 import { TYPING_PHRASES } from "../src/typingBench";
@@ -1411,6 +1412,14 @@ async function openOnPhone(
     (choice) => localStorage.setItem("workshop:keybindings", choice),
     keybindings,
   );
+  // During the event, today's puzzle would be offered on a card, taking room from the code.
+  const today = todaysPuzzle();
+  if (today) {
+    await phone.addInitScript(
+      (offered) => localStorage.setItem("workshop:puzzle-offered", offered),
+      `${today.year}-${today.day}`,
+    );
+  }
   const token = readFileSync(join(HOME, "config", "token"), "utf8").trim();
   await phone.goto(`/advent-of-code?token=${token}`);
   const picker = phone.locator(".picker");
