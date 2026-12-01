@@ -1,8 +1,11 @@
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type BrowserContext, devices, expect, type Page, test } from "@playwright/test";
-import { LAB, LAB_LESSON, LABS_HOME, LABS_PORT } from "./fixture";
-import { setOffline } from "./offline";
+import { type BrowserContext, devices, expect, type Page } from "@playwright/test";
+import { createLabsHome, LAB, LAB_LESSON, LABS_HOME, LABS_PORT } from "./fixture";
+import { keptOnDevice, Link, setOffline } from "./network";
+import { testWith } from "./server";
+
+const test = testWith({ home: LABS_HOME, port: LABS_PORT, create: createLabsHome });
 
 // A lab of three steps in the Systems track, whose lesson, to be done first, is in the Memory
 // track (see createLabsHome). The stand-in grader meets a step when something was recorded for
@@ -10,6 +13,7 @@ import { setOffline } from "./offline";
 
 test.describe.configure({ mode: "serial" });
 
+let link: Link;
 let context: BrowserContext;
 let phone: Page;
 
@@ -55,9 +59,10 @@ const continueButton = () => phone.locator(".continue");
 const aWhile = () => phone.getByRole("switch", { name: /I've got a while/ });
 
 test.beforeAll(async ({ browser }) => {
+  link = await Link.open(LABS_PORT);
   context = await browser.newContext({
     ...devices["Pixel 7"],
-    baseURL: `http://127.0.0.1:${LABS_PORT}`,
+    baseURL: link.url,
   });
   phone = await context.newPage();
   await phone.goto(`/?token=${token()}`);
@@ -65,6 +70,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   await context?.close();
+  await link?.close();
 });
 
 test("lists a lab in its track, and opens it", async () => {
@@ -220,8 +226,9 @@ test("works through a lab a step at a time, carrying on after a reload, and mark
 });
 
 test("offline, says a lab needs the server", async () => {
+  await keptOnDevice(phone);
   await systems();
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   await phone.reload();
   await expect(phone.getByRole("region", { name: "Labs" })).toContainText(
     "Labs need the server, which can't be reached.",
@@ -229,7 +236,7 @@ test("offline, says a lab needs the server", async () => {
   await labRow().tap();
   await expect(phone).toHaveURL(new RegExp(`/labs/${LAB}$`));
   await expect(phone.locator(".banner.offline")).toContainText("Labs need the server");
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   // Back online, it opens.
   await expect(phone.getByRole("button", { name: "Start the lab" })).toBeEnabled();
 });

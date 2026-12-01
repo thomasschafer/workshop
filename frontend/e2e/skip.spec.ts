@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type BrowserContext, devices, expect, type Page, test } from "@playwright/test";
-import { SKIP_HOME, SKIP_PORT } from "./fixture";
-import { setOffline } from "./offline";
+import { type BrowserContext, devices, expect, type Page } from "@playwright/test";
+import { createSkipHome, SKIP_HOME, SKIP_PORT } from "./fixture";
+import { Link, setOffline } from "./network";
+import { testWith } from "./server";
+
+const test = testWith({ home: SKIP_HOME, port: SKIP_PORT, create: createSkipHome });
 
 // Each test has a lesson in a track of its own (see createSkipHome), whose checks' right answers
 // are "Right 1", "Right 2" and so on, and whose explanation the stand-in grader marks 90% when it
@@ -10,6 +13,7 @@ import { setOffline } from "./offline";
 
 test.describe.configure({ mode: "serial" });
 
+let link: Link;
 let context: BrowserContext;
 let phone: Page;
 
@@ -60,9 +64,10 @@ function lessonRow(title: string) {
 }
 
 test.beforeAll(async ({ browser }) => {
+  link = await Link.open(SKIP_PORT);
   context = await browser.newContext({
     ...devices["Pixel 7"],
-    baseURL: `http://127.0.0.1:${SKIP_PORT}`,
+    baseURL: link.url,
   });
   phone = await context.newPage();
   await phone.goto(`/?token=${token()}`);
@@ -70,6 +75,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   await context?.close();
+  await link?.close();
 });
 
 test("passing I know this from the flow's lesson card counts the lesson done and holds its items until the next day", async ({
@@ -236,7 +242,7 @@ test("not passing on a poor explanation shows the grader's feedback, and Not now
 
 test("offline, I know this says it can't be done and offers the lesson instead", async () => {
   await practise("offline");
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   await phone.locator(".lesson-flow-card").getByRole("button", { name: "I know this" }).tap();
   await expect(phone).toHaveURL(/\/lessons\/skim\/offline$/);
   await expect(phone.getByRole("status").filter({ hasText: "You're offline" })).toContainText(
@@ -246,7 +252,7 @@ test("offline, I know this says it can't be done and offers the lesson instead",
   await phone.getByRole("button", { name: "Do the lesson instead" }).tap();
   await expect(phone.locator(".lesson-progress-label")).toHaveText("Segment 1 of 3");
   await expect(phone.getByRole("heading", { name: "First part" })).toBeVisible();
-  await setOffline(context, false);
+  await setOffline(context, link, false);
 });
 
 test("a check opened from the list carries on where it was after a reload", async () => {

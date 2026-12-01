@@ -15,8 +15,27 @@ if (!Number.isInteger(runCount) || runCount < 1) {
   throw new Error(`--runs must be a positive whole number, not ${values.runs}`);
 }
 
+const ATTEMPTS = 4;
+/** What `gh` says when GitHub's the one with the problem, such as being too busy. */
+const SERVER_ERROR = /HTTP 5\d\d/;
+
+/** Runs `gh`, trying again if GitHub has a problem, which it often does partway through this many logs. */
 function gh(args: string[]): string {
-  return execFileSync("gh", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return execFileSync("gh", args, {
+        encoding: "utf8",
+        maxBuffer: 256 * 1024 * 1024,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      const said = String((err as { stderr?: unknown }).stderr ?? "");
+      if (attempt === ATTEMPTS || !SERVER_ERROR.test(said)) throw err;
+      const seconds = 2 ** attempt;
+      console.error(`GitHub answered ${SERVER_ERROR.exec(said)?.[0]}; trying again in ${seconds}s.`);
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, seconds * 1000);
+    }
+  }
 }
 
 type Run = { databaseId: number; createdAt: string; displayTitle: string };
@@ -119,11 +138,12 @@ function outcomes(log: string): { found: [string, Outcome][]; errors: Map<string
 const tallies = new Map<string, Tally>();
 let jobsRead = 0;
 for (const run of runs) {
-  // One job per line, as JSON, across all the pages.
+  // One job per line, as JSON, across all the pages, and from every attempt, so a failure that
+  // a rerun got past still counts.
   const jobs: Job[] = gh([
     "api",
     "--paginate",
-    `repos/${repo}/actions/runs/${run.databaseId}/jobs`,
+    `repos/${repo}/actions/runs/${run.databaseId}/jobs?filter=all`,
     "-q",
     ".jobs[] | {id, name, conclusion, html_url}",
   ])

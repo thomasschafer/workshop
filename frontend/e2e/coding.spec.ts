@@ -1,22 +1,23 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  type BrowserContext,
-  devices,
-  expect,
-  type Locator,
-  type Page,
-  test,
-} from "@playwright/test";
-import { CODING_HOME, CODING_PORT, FAKE_LSP_FAILS } from "./fixture";
-import { setOffline } from "./offline";
+import { type BrowserContext, devices, expect, type Locator, type Page } from "@playwright/test";
+import { CODING_HOME, CODING_PORT, createCodingHome, FAKE_LSP_FAILS } from "./fixture";
+import { keptOnDevice, Link, setOffline } from "./network";
+import { testWith } from "./server";
 import { holdToTalk, installSimulatedSpeech } from "./speech";
+
+const test = testWith({
+  home: CODING_HOME,
+  port: CODING_PORT,
+  create: () => createCodingHome(CODING_HOME, CODING_PORT),
+});
 
 // One learner on one phone, working through a problem of the sample pack's a step at a time,
 // with Helix's keybindings and Workshop's own keyboard, from a server that starts with nothing
 // done. The model and the language server are the tests' stand-ins.
 test.describe.configure({ mode: "serial" });
 
+let link: Link;
 let context: BrowserContext;
 let phone: Page;
 
@@ -45,9 +46,10 @@ async function overviewStatus(key: string): Promise<string> {
 }
 
 test.beforeAll(async ({ browser }) => {
+  link = await Link.open(CODING_PORT);
   context = await browser.newContext({
     ...devices["Pixel 7"],
-    baseURL: `http://127.0.0.1:${CODING_PORT}`,
+    baseURL: link.url,
   });
   phone = await context.newPage();
   await phone.addInitScript(() => localStorage.setItem("workshop:keybindings", "helix"));
@@ -57,6 +59,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   await context?.close();
+  await link?.close();
 });
 
 test("offers the Coding track at home, starting with something quick", async () => {
@@ -676,14 +679,8 @@ test("reads and solves in Haskell, with its highlighting and language server", a
 
 test("says clearly that problems need the server, while code to read works offline", async () => {
   // The app is kept on the phone by its service worker, once that's in charge of the page.
-  await phone.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
-  await phone.reload();
-  await expect
-    .poll(() => phone.evaluate(() => navigator.serviceWorker.controller !== null))
-    .toBe(true);
-  await setOffline(context, true);
+  await keptOnDevice(phone);
+  await setOffline(context, link, true);
   await phone.goto("/coding");
   await expect(phone.locator(".banner.offline")).toContainText("Coding problems need the server");
   await phone.locator(".coding-item", { hasText: "A reference into a growing vector" }).tap();
@@ -694,7 +691,7 @@ test("says clearly that problems need the server, while code to read works offli
 
   await phone.goto("/coding/sample/islands");
   await expect(phone.locator(".error-text")).toContainText("need the server");
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   await phone.getByRole("button", { name: "Try again" }).tap();
   await expect(phone.locator(".step.current")).toHaveText("Understand");
   await expect(phone.locator(".learn-sync")).toHaveCount(0);
@@ -707,7 +704,7 @@ test("saves coding problems for offline use, works through one offline, and sync
     timeout: 15_000,
   });
 
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   await phone.reload();
   await expect(phone.locator(".banner.offline")).toContainText("Saved coding problems open");
 
@@ -727,7 +724,7 @@ test("saves coding problems for offline use, works through one offline, and sync
 
   // Reconnect mid-session so the offline open + update flush via the outbox, then edit again
   // online: the saver must adopt the outbox's applied version without triggering a 409 banner.
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   await expect
     .poll(
       () =>
@@ -746,7 +743,7 @@ test("saves coding problems for offline use, works through one offline, and sync
   await expect(phone.getByText(/edited on another device/i)).toHaveCount(0);
 
   // Go back offline, move to Review and finish offline, then sync back online.
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   await phone.reload();
   await expect(phone.getByRole("button", { name: "Review approach" })).toBeVisible();
   await phone.getByRole("button", { name: "Review approach" }).tap();
@@ -755,7 +752,7 @@ test("saves coding problems for offline use, works through one offline, and sync
   await phone.getByRole("button", { name: "Good" }).tap();
   await expect(phone.getByRole("button", { name: "More coding" })).toBeVisible();
 
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   await expect
     .poll(
       async () => {

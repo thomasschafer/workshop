@@ -1,11 +1,16 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type BrowserContext, devices, expect, type Page, test } from "@playwright/test";
-import { LESSONS_HOME, LESSONS_PORT } from "./fixture";
-import { setOffline } from "./offline";
+import { type BrowserContext, devices, expect, type Page } from "@playwright/test";
+import { createLessonsHome, LESSONS_HOME, LESSONS_PORT } from "./fixture";
+import { movableClock, startFromDeck } from "./learner";
+import { Link, setOffline } from "./network";
+import { testWith } from "./server";
+
+const test = testWith({ home: LESSONS_HOME, port: LESSONS_PORT, create: createLessonsHome });
 
 test.describe.configure({ mode: "serial" });
 
+let link: Link;
 let context: BrowserContext;
 let phone: Page;
 
@@ -30,9 +35,10 @@ async function serverDeck(): Promise<ServerDeck> {
 }
 
 test.beforeAll(async ({ browser }) => {
+  link = await Link.open(LESSONS_PORT);
   context = await browser.newContext({
     ...devices["Pixel 7"],
-    baseURL: `http://127.0.0.1:${LESSONS_PORT}`,
+    baseURL: link.url,
   });
   phone = await context.newPage();
   await phone.goto(`/?token=${token()}`);
@@ -40,6 +46,7 @@ test.beforeAll(async ({ browser }) => {
 
 test.afterAll(async () => {
   await context?.close();
+  await link?.close();
 });
 
 function lessonRow(title: string) {
@@ -262,7 +269,7 @@ test("opens a lesson with unmet prerequisites, completes a lesson offline by com
   await expect(phone).toHaveURL(/\/practice\/mental-maths$/);
 
   // Go offline, complete a lesson with no guesses and a PNG diagram by comparing with the answer.
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   await lessonRow("Contiguous memory in arrays").tap();
   await expect(phone).toHaveURL(/\/lessons\/study\/arrays-intro$/);
   await phone.getByRole("button", { name: "Start" }).tap();
@@ -299,7 +306,7 @@ test("opens a lesson with unmet prerequisites, completes a lesson offline by com
   await expect(lessonRow("Resizing a dynamic array")).not.toContainText("Do first:");
 
   // Back online: syncs completion to the server.
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   await expect(phone.locator(".learn-sync")).toHaveText("Saved");
   expect((await serverDeck()).lesson_completions["study/arrays-intro"]).toHaveLength(1);
 });
@@ -309,34 +316,19 @@ test("holds a lesson's item until the next day, offers Teach me for its segment,
 }) => {
   // Fresh context without the service worker so we can move Date.now() to the next day and check
   // offline scheduling, Teach me, and Revisit the lesson against the completed binary-heaps lesson.
+  const otherLink = await Link.open(LESSONS_PORT);
   const other = await browser.newContext({
     ...devices["Pixel 7"],
-    baseURL: `http://127.0.0.1:${LESSONS_PORT}`,
+    baseURL: otherLink.url,
     serviceWorkers: "block",
   });
   const page = await other.newPage();
-  await page.addInitScript(() => {
-    const realNow = Date.now.bind(Date);
-    let shift = 0;
-    Date.now = () => realNow() + shift;
-    Object.assign(window, {
-      advanceMinutes: (minutes: number) => {
-        shift += minutes * 60_000;
-      },
-    });
-  });
-  const advanceMinutes = (minutes: number) =>
-    page.evaluate(
-      (m) => (window as unknown as { advanceMinutes: (n: number) => void }).advanceMinutes(m),
-      minutes,
-    );
+  const advanceMinutes = await movableClock(page);
 
   // Start with a deck that has sample/binary-heaps completed today, daily_new = 10, no attempts
   // yet, and binary-heap-costs first among Review's cards (followed by another card to carry on
   // to after Teach me / Revisit).
-  await page.route("**/api/learning/sync*", async (route) => {
-    const response = await route.fetch();
-    const deck = (await response.json()) as ServerDeck;
+  const goOffline = await startFromDeck<ServerDeck>(other, otherLink, page, (deck) => {
     deck.schedules = {};
     deck.flags = {};
     deck.retirements = {};
@@ -348,15 +340,13 @@ test("holds a lesson's item until the next day, offers Teach me for its segment,
     const others = reviewItems.filter((i) => i.key !== "sample/binary-heap-costs").slice(0, 2);
     if (!heapCard) throw new Error("expected sample/binary-heap-costs in deck");
     deck.items = [heapCard, ...others];
-    await route.fulfill({ response, json: deck });
   });
 
   await page.goto(`/?token=${token()}`);
   await expect(page.locator(".track", { hasText: "Review" })).toBeVisible();
   await page.locator(".track", { hasText: "Review" }).tap();
   await expect(page.locator(".learn-sync")).toHaveText("Saved");
-  await page.unrouteAll({ behavior: "wait" });
-  await setOffline(other, true);
+  await goOffline();
 
   // Same day as completing binary-heaps: binary-heap-costs is held back, so one of the other
   // cards is shown instead, and an unlinked card still offers "Teach me" to request a lesson.
@@ -434,6 +424,7 @@ test("holds a lesson's item until the next day, offers Teach me for its segment,
   await expect(page.locator(".learn-prompt")).not.toContainText("binary heap");
 
   await other.close();
+  await otherLink.close();
 });
 
 test("Teach me without a lesson records a request offline, shows the answer, syncs when online, and lists the request under Packs", async () => {
@@ -445,7 +436,7 @@ test("Teach me without a lesson records a request offline, shows the answer, syn
 
   // Go offline and tap "Teach me": stays on the item, shows answer, notes the request, and counts
   // as Forgot (Next button, no rating buttons).
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   await phone.getByRole("button", { name: "Teach me" }).tap();
   await expect(phone).toHaveURL(/\/practice\/pack%3Anotes$/);
   await expect(phone.locator(".learn-answer")).toContainText("Below about 0.7");
@@ -471,7 +462,7 @@ test("Teach me without a lesson records a request offline, shows the answer, syn
   await phone.getByRole("button", { name: "Next" }).tap();
 
   // Back online: syncs the attempt and lesson request, and Packs lists the waiting request.
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   await expect(phone.locator(".learn-sync")).toHaveText("Saved");
 
   await phone.goto("/pack");

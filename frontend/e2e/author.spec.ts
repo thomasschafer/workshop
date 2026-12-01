@@ -1,8 +1,11 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type BrowserContext, devices, expect, type Page, test } from "@playwright/test";
-import { AUTHOR_HOME, AUTHOR_PORT, UNBRIEFED_DESIGN } from "./fixture";
+import { type BrowserContext, devices, expect, type Page } from "@playwright/test";
+import { AUTHOR_HOME, AUTHOR_PORT, createAuthorHome, UNBRIEFED_DESIGN } from "./fixture";
+import { testWith } from "./server";
+
+const test = testWith({ home: AUTHOR_HOME, port: AUTHOR_PORT, create: createAuthorHome });
 
 // The tests share one phone and run in order, from a server whose pack is a git repo of its
 // own, with stand-ins for the author's two models.

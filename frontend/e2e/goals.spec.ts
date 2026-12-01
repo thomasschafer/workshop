@@ -1,7 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type BrowserContext, devices, expect, type Page, test } from "@playwright/test";
-import { GOALS_HOME, GOALS_PORT } from "./fixture";
+import { type BrowserContext, devices, expect, type Page } from "@playwright/test";
+import { createGoalsHome, GOALS_HOME, GOALS_PORT } from "./fixture";
+import { testWith } from "./server";
+
+const test = testWith({ home: GOALS_HOME, port: GOALS_PORT, create: createGoalsHome });
 
 test.describe.configure({ mode: "serial" });
 

@@ -107,13 +107,7 @@ jobs:
         working-directory: frontend
         run: npx playwright test --project=${{ matrix.browser }}
 
-      # What a failed browser test leaves: a screenshot and page snapshot for each, and the test
-      # servers' logs.
-      - name: Keep what the end-to-end tests left
-        if: failure()
-        working-directory: frontend
-        run: node scripts/collect-e2e-logs.ts
-
+      # A screenshot and page snapshot for each failed test, and the test servers' logs.
       - name: Store what the end-to-end tests left
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
