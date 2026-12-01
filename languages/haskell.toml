@@ -65,10 +65,11 @@ file = "lib/Aoc.hs"
 definition = "^([a-z][A-Za-z0-9_']*) ::"
 # Tells haskell-language-server where the module is, unless you have a hie.yaml already. Naming the
 # module loads it, so its helpers are offered as imports in solutions that don't import it yet.
+# The warnings are for likely mistakes that GHC doesn't warn about by default.
 lsp_config = { file = "hie.yaml", text = """
 cradle:
   direct:
-    arguments: ["-ilib", "Aoc"]
+    arguments: ["-ilib", "-Wunused-imports", "-Wincomplete-patterns", "Aoc"]
 """ }
 template = '''
 -- Helpers your solutions can share: `import Aoc` to use them, and add your own.
