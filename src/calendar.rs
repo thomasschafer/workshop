@@ -1,5 +1,29 @@
 //! Advent of Code's calendar: when each puzzle unlocks.
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// Holds the time the calendar is read at, in seconds since 1970, in place of the real time, so the
+/// browser tests see the same calendar whenever they run. Only development builds read it.
+const NOW_VARIABLE: &str = "WORKSHOP_CALENDAR_NOW";
+
+/// Now, in seconds since 1970, as far as the calendar is concerned.
+pub fn now_secs() -> u64 {
+    if cfg!(debug_assertions)
+        && let Some(now) = std::env::var_os(NOW_VARIABLE)
+    {
+        return now
+            .to_str()
+            .and_then(|now| now.parse().ok())
+            .unwrap_or_else(|| {
+                panic!("{NOW_VARIABLE} must be in seconds since 1970, not {now:?}")
+            });
+    }
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
 /// When a puzzle unlocks, in seconds since 1970: midnight US Eastern, which in December is
 /// always 05:00 UTC.
 pub fn unlock_time(year: u16, day: u8) -> u64 {

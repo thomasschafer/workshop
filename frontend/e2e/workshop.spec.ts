@@ -635,6 +635,8 @@ test("finds an example the puzzle writes inline, rather than in a code block", a
   await page.getByRole("button", { name: "Problem", exact: true }).click();
   await expect(page.locator(".sample-summary")).toContainText("Part 1 sample: 3 lines · expects 1");
   await page.locator(".puzzle-button").click();
+  // During the event, the picker opens on its year rather than the open puzzle's.
+  await page.getByRole("button", { name: "2017", exact: true }).click();
   await page.locator(".day", { hasText: /^4$/ }).click();
   await expect(page.locator(".puzzle-button")).toContainText("day 4");
 });

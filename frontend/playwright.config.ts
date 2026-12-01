@@ -96,6 +96,8 @@ export default defineConfig({
       // A stand-in for Whisper, used once a test puts its model in place.
       PATH: `${resolve(import.meta.dirname, "e2e", "bin")}${delimiter}${process.env.PATH ?? ""}`,
       RUST_LOG: "workshop=warn",
+      // Outside the event, so there's no puzzle of today's for the home screen to offer first.
+      WORKSHOP_CALENDAR_NOW: String(Date.UTC(2026, 5, 1) / 1000),
       // So committing works wherever the tests run, with or without a git identity set up.
       GIT_AUTHOR_NAME: "Workshop tests",
       GIT_AUTHOR_EMAIL: "tests@example.com",
