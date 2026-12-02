@@ -55,6 +55,7 @@ test.beforeAll(async ({ browser }) => {
   await phone.addInitScript(() => localStorage.setItem("workshop:keybindings", "helix"));
   await phone.addInitScript(installSimulatedSpeech, 20);
   await phone.goto(`/?token=${token()}`);
+  await keptOnDevice(phone);
 });
 
 test.afterAll(async () => {

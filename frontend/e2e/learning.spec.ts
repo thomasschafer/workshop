@@ -125,6 +125,7 @@ test.beforeAll(async ({ browser }) => {
   phone = await context.newPage();
   await phone.addInitScript(installSimulatedSpeech, 20);
   await phone.goto(`/?token=${token()}`);
+  await keptOnDevice(phone);
 });
 
 test.afterAll(async () => {
@@ -1539,17 +1540,17 @@ test("brings a forgotten item back in a later step, never straight away as the n
   });
   const page = await other.newPage();
   const advanceMinutes = await movableClock(page);
-  const goOffline = await startFromDeck<Deck & { follow_ups?: string[] }>(
-    other,
-    otherLink,
-    page,
-    (deck) => {
-      deck.schedules = {};
-      deck.flags = {};
-      deck.retirements = {};
-      deck.follow_ups = [];
-    },
-  );
+  const goOffline = await startFromDeck<
+    Deck & { follow_ups?: string[]; limits: { daily_lessons?: number } }
+  >(other, otherLink, page, (deck) => {
+    deck.schedules = {};
+    deck.flags = {};
+    deck.retirements = {};
+    deck.follow_ups = [];
+    // Only cards, whatever was done with lessons earlier: the clock moves on, and a lesson
+    // skipped for today would come back if it passed midnight.
+    deck.limits.daily_lessons = 0;
+  });
 
   // Visit Home first so its snapshot is cached for offline navigation to Probability below, then
   // open Review to fetch the fresh deck.

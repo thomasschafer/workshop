@@ -66,6 +66,9 @@ test.beforeAll(async ({ browser }) => {
   });
   phone = await context.newPage();
   await phone.goto(`/?token=${token()}`);
+  // Before going anywhere else, as the phone would: WebKit can leave its service worker
+  // installing for good if the page that registered it goes before it's done.
+  await keptOnDevice(phone);
 });
 
 test.afterAll(async () => {
@@ -226,7 +229,6 @@ test("works through a lab a step at a time, carrying on after a reload, and mark
 });
 
 test("offline, says a lab needs the server", async () => {
-  await keptOnDevice(phone);
   await systems();
   await setOffline(context, link, true);
   await phone.reload();

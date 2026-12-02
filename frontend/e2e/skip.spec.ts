@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type BrowserContext, devices, expect, type Page } from "@playwright/test";
 import { createSkipHome, SKIP_HOME, SKIP_PORT } from "./fixture";
-import { Link, setOffline } from "./network";
+import { keptOnDevice, Link, setOffline } from "./network";
 import { testWith } from "./server";
 
 const test = testWith({ home: SKIP_HOME, port: SKIP_PORT, create: createSkipHome });
@@ -71,6 +71,7 @@ test.beforeAll(async ({ browser }) => {
   });
   phone = await context.newPage();
   await phone.goto(`/?token=${token()}`);
+  await keptOnDevice(phone);
 });
 
 test.afterAll(async () => {

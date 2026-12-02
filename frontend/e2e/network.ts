@@ -114,11 +114,22 @@ export async function setOffline(
   }
 }
 
-/** Waits until `page`'s service worker has kept the app on the device, and answers for the page. */
+/**
+ * Waits until `page`'s service worker has kept the app on the device, and answers for the page.
+ * Call it once a context's first page has loaded, before going anywhere else, as a phone would
+ * stay on the page: WebKit can leave a service worker installing for good if the page that
+ * registered it goes before it's done.
+ */
 export async function keptOnDevice(page: Page): Promise<void> {
-  await page.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          async () => (await navigator.serviceWorker.getRegistration())?.active?.state ?? null,
+        ),
+      { message: "The service worker didn't finish installing.", timeout: 15_000 },
+    )
+    .toBe("activated");
   const controlled = () => page.evaluate(() => navigator.serviceWorker.controller !== null);
   if (await controlled()) return;
   await page.reload();
