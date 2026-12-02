@@ -262,7 +262,7 @@ function preview(text: string): string {
   return lines.length > 3 ? `${first}\n… ${lines.length - 3} more lines` : first;
 }
 
-function SampleEditor({
+export function SampleEditor({
   meta,
   part,
   onMeta,
@@ -272,16 +272,21 @@ function SampleEditor({
   onMeta: (meta: DayMeta) => void;
 }) {
   const inherited = part === 1 && inheritsPartOne(meta) ? meta.sample_inputs[0] : null;
+  // Blank text is stored as no sample, which would show part 1's again the moment the box is
+  // cleared, so the box keeps what was typed until a sample is entered or editing ends.
+  const [blank, setBlank] = useState<string | null>(null);
   return (
     <div class="sample-editor">
       <label>
         Sample input{inherited !== null ? " (using part 1's until you change it)" : ""}
         <textarea
           rows={5}
-          value={meta.sample_inputs[part] ?? inherited ?? ""}
-          onInput={(e) =>
-            onMeta(setSampleText(meta, part, (e.target as HTMLTextAreaElement).value))
-          }
+          value={meta.sample_inputs[part] ?? blank ?? inherited ?? ""}
+          onInput={(e) => {
+            const text = (e.target as HTMLTextAreaElement).value;
+            setBlank(text.trim() === "" ? text : null);
+            onMeta(setSampleText(meta, part, text));
+          }}
           spellcheck={false}
           autocapitalize="off"
         />
