@@ -98,10 +98,17 @@ jobs:
       - name: Build server
         run: cargo build --locked
 
+      # It takes under a minute, but has hung until the job timed out, so each try has five.
       - name: Install browser
         working-directory: frontend
         shell: bash
-        run: npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ matrix.browser }}
+        run: |
+          for attempt in 1 2 3; do
+            perl ../.github/scripts/time-limit.pl 300 \
+              npx playwright install ${{ runner.os == 'Linux' && '--with-deps' || '' }} ${{ matrix.browser }} && exit 0
+            echo "::warning::Installing the browser failed or hung (try $attempt of 3)."
+          done
+          exit 1
 
       - name: End-to-end tests
         working-directory: frontend
