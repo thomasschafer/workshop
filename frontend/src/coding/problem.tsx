@@ -18,6 +18,7 @@ import { type CodeKeyboardState, useCodeKeyboard } from "../hooks/useCodeKeyboar
 import { useConnection } from "../hooks/useConnection";
 import { useConversation } from "../hooks/useConversation";
 import { type EditorSettings, useEditorSettings } from "../hooks/useEditorSettings";
+import { useSavedQuestions } from "../hooks/useSavedQuestions";
 import { newId } from "../learning/local";
 import { sameOutput } from "../learning/output";
 import { Markdown } from "../learning/practice";
@@ -451,6 +452,7 @@ export function ProblemView({
       ? boot.state.discuss_model
       : (models[0] ?? ""),
   );
+  const savedQuestions = useSavedQuestions(boot.saved_questions);
   const editor = useRef<CodeEditor | null>(null);
   const settings = useEditorSettings(boot.editor, editor);
   const keyboard = useCodeKeyboard(editor);
@@ -813,6 +815,7 @@ export function ProblemView({
           onModel={setModel}
           online={online}
           onClose={() => setTutorOpen(false)}
+          saved={savedQuestions}
         />
       ) : null}
     </div>

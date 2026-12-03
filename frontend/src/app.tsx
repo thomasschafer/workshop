@@ -32,6 +32,7 @@ import { usePushToTalk } from "./hooks/usePushToTalk";
 import { usePuzzleOffers } from "./hooks/usePuzzleOffers";
 import { useRun } from "./hooks/useRun";
 import { useSampleFinding } from "./hooks/useSampleFinding";
+import { useSavedQuestions } from "./hooks/useSavedQuestions";
 import { useShortcuts } from "./hooks/useShortcuts";
 import { useTypeLookup } from "./hooks/useTypeLookup";
 import { useUiStateSaver } from "./hooks/useUiStateSaver";
@@ -129,6 +130,7 @@ export function App({
     chosenDiscussModel && models.discuss_models.includes(chosenDiscussModel)
       ? chosenDiscussModel
       : (models.discuss_models[0] ?? "");
+  const savedQuestions = useSavedQuestions(boot.saved_questions);
   const [sheet, setSheet] = useState<Sheet>(boot.needs_setup ? "setup" : null);
   const [hasSession, setHasSession] = useState(boot.has_aoc_session);
   const [picking, setPicking] = useState(entry?.kind === "puzzle_list");
@@ -1089,6 +1091,7 @@ export function App({
             onCancel={discussion.cancel}
             onRetry={() => void discussion.retry()}
             onClear={discussion.clear}
+            saved={savedQuestions}
           />
         ) : null}
         {sheet === "setup" ? (

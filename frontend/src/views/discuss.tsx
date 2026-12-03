@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useRef } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Turn } from "../api";
 import { useMarkdown } from "../hooks/useMarkdown";
+import type { SavedQuestions } from "../hooks/useSavedQuestions";
 
 /** A coach's reply, formatted. Links open in a new tab, so following one keeps Workshop open. */
 function Reply({ text, writing = false }: { text: string; writing?: boolean }) {
@@ -36,6 +37,7 @@ interface Props {
   onCancel: () => void;
   onRetry: () => void;
   onClear: () => void;
+  saved: SavedQuestions;
   /** What's said before the conversation starts, about what the coach can help with. */
   intro?: string;
 }
@@ -55,10 +57,21 @@ export function DiscussView({
   onCancel,
   onRetry,
   onClear,
+  saved,
   intro = "Stuck? Ask about the puzzle, your code or your notes. The coach can see them all, won't edit anything, and won't give the answer away unless you ask.",
 }: Props) {
   const end = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLTextAreaElement>(null);
+  const [showSaved, setShowSaved] = useState(false);
+  const typed = draft.trim();
+  const canSave = typed !== "" && !saved.questions.includes(typed);
+
+  /** Puts a saved question in the field, after whatever's already there, to send or add to. */
+  const use = (question: string) => {
+    onDraft(typed ? `${draft.trimEnd()}\n\n${question}` : question);
+    setShowSaved(false);
+    field.current?.focus();
+  };
 
   // Grows with what's written, up to the CSS max-height, beyond which it scrolls. Measuring
   // collapses the field for a moment, which can pull up anything scrolled to below it (WebKit
@@ -154,6 +167,43 @@ export function DiscussView({
           placeholder="Or type a question"
           enterkeyhint="send"
         />
+        <div class="saved-questions-bar">
+          {saved.questions.length > 0 ? (
+            <button
+              type="button"
+              class="text-button"
+              aria-expanded={showSaved}
+              onClick={() => setShowSaved(!showSaved)}
+            >
+              Saved questions ({saved.questions.length})
+            </button>
+          ) : null}
+          {canSave ? (
+            <button type="button" class="text-button" onClick={() => saved.save(typed)}>
+              Save question
+            </button>
+          ) : null}
+        </div>
+        {showSaved && saved.questions.length > 0 ? (
+          <ul class="saved-questions" aria-label="Saved questions">
+            {saved.questions.map((q) => (
+              <li key={q}>
+                <button type="button" class="saved-question" onClick={() => use(q)}>
+                  {q}
+                </button>
+                <button
+                  type="button"
+                  class="text-button forget"
+                  aria-label={`Forget "${q}"`}
+                  onClick={() => saved.forget(q)}
+                >
+                  ×
+                </button>
+              </li>
+            ))}
+          </ul>
+        ) : null}
+        {saved.error ? <div class="error-text">{saved.error}</div> : null}
       </form>
     </div>
   );

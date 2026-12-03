@@ -423,6 +423,51 @@ test("keeps everything across a reload", async () => {
   await expect(editor()).toContainText("return len(data.splitlines())");
 });
 
+test("saves questions to ask again, on the server so every device has them", async () => {
+  await page.getByRole("button", { name: "Discuss", exact: true }).click();
+  const input = page.getByPlaceholder("Or type a question");
+  const save = page.getByRole("button", { name: "Save question" });
+  const open = page.getByRole("button", { name: /^Saved questions/ });
+  const list = page.getByRole("list", { name: "Saved questions" });
+  const question = "How can I tidy my code? I like short functions.";
+  await expect(save).toHaveCount(0);
+  await expect(open).toHaveCount(0);
+
+  await input.fill(`  ${question}  `);
+  await save.click();
+  await expect(open).toHaveText("Saved questions (1)");
+  // It's saved once, so there's nothing more to save while it's what's typed.
+  await expect(save).toHaveCount(0);
+  const stored = join(HOME, "data", "saved-questions.json");
+  await expect.poll(() => JSON.parse(readFileSync(stored, "utf8"))).toEqual([question]);
+
+  // Picked into an empty field, it's the question; picked after something typed, it's added on.
+  await input.fill("");
+  await open.click();
+  await list.getByRole("button", { name: question, exact: true }).click();
+  await expect(input).toHaveValue(question);
+  await expect(list).toHaveCount(0);
+  await input.fill("This is for part one.");
+  await open.click();
+  await list.getByRole("button", { name: question, exact: true }).click();
+  await expect(input).toHaveValue(`This is for part one.\n\n${question}`);
+  await input.press("Enter");
+  await expect(page.locator(".turn.user").last()).toHaveText(
+    `This is for part one.\n\n${question}`,
+  );
+  await expect(page.locator(".turn.coach").last()).toContainText("after 1 question(s)");
+
+  // They're kept across a reload, and can be forgotten.
+  await page.reload();
+  await open.click();
+  await list.getByRole("button", { name: `Forget "${question}"` }).click();
+  await expect(open).toHaveCount(0);
+  await expect.poll(() => JSON.parse(readFileSync(stored, "utf8"))).toEqual([]);
+
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(page.locator(".turn")).toHaveCount(0);
+});
+
 test("shows the coach the notes, and gets its reply however the connection goes", async () => {
   await page.getByRole("button", { name: "Notes", exact: true }).click();
   await page.locator(".notes textarea").fill("try a hash set");

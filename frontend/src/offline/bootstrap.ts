@@ -9,7 +9,8 @@ export function readCachedBootstrap(): Bootstrap | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<Bootstrap> | null;
     if (parsed && typeof parsed === "object" && parsed.language && parsed.editor && parsed.state) {
-      return parsed as Bootstrap;
+      // Copies cached by an earlier version have no saved questions.
+      return { saved_questions: [], ...parsed } as Bootstrap;
     }
     return null;
   } catch {
@@ -31,4 +32,11 @@ export function patchCachedBootstrapState(state: UiState): void {
   const cached = readCachedBootstrap();
   if (!cached) return;
   writeCachedBootstrap({ ...cached, state });
+}
+
+/** Keeps the cached bootstrap's saved questions in sync, so they're there offline too. */
+export function patchCachedSavedQuestions(saved_questions: string[]): void {
+  const cached = readCachedBootstrap();
+  if (!cached) return;
+  writeCachedBootstrap({ ...cached, saved_questions });
 }

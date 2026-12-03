@@ -151,6 +151,10 @@ pub fn router(app: Shared) -> Router {
             post(coding::cancel_toolchain_install),
         )
         .route("/state", put(client::save_state))
+        .route(
+            "/saved-questions",
+            post(client::save_question).delete(client::forget_question),
+        )
         .route("/doctor", get(setup::run_doctor))
         .route(
             "/models",
