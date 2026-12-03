@@ -2,6 +2,9 @@ import type { ComponentChildren } from "preact";
 import { useLayoutEffect } from "preact/hooks";
 import { useCloseOnBack } from "../hooks/useCloseOnBack";
 
+/** The open modals, the topmost last, so Escape closes only the one on top. */
+const open: object[] = [];
+
 /**
  * How a modal sits on the screen: a centred `card`; `full`, filling the screen on phones, for
  * longer content such as settings; or a `sheet` along the bottom, within reach of the thumb.
@@ -30,14 +33,21 @@ export function Modal({
 
   // Before the dialog is shown, so Escape works as soon as it can be seen.
   useLayoutEffect(() => {
+    const entry = {};
+    open.push(entry);
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== "Escape") return;
+      if (event.key !== "Escape" || open.at(-1) !== entry) return;
       // Before the code beneath takes it, as Helix's keybindings would if it has the focus.
       event.stopPropagation();
       (onBack ?? onClose)();
     };
     window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("keydown", onKey, true);
+      const index = open.indexOf(entry);
+      if (index === -1) throw new Error("A modal closed that was never registered as open.");
+      open.splice(index, 1);
+    };
   }, [onClose, onBack]);
 
   return (

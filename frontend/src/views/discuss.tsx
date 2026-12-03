@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import type { Turn } from "../api";
 import { useMarkdown } from "../hooks/useMarkdown";
 import type { SavedQuestions } from "../hooks/useSavedQuestions";
+import { Modal } from "./modal";
 
 /** A coach's reply, formatted. Links open in a new tab, so following one keeps Workshop open. */
 function Reply({ text, writing = false }: { text: string; writing?: boolean }) {
@@ -167,41 +168,40 @@ export function DiscussView({
           placeholder="Or type a question"
           enterkeyhint="send"
         />
-        <div class="saved-questions-bar">
-          {saved.questions.length > 0 ? (
-            <button
-              type="button"
-              class="text-button"
-              aria-expanded={showSaved}
-              onClick={() => setShowSaved(!showSaved)}
-            >
-              Saved questions ({saved.questions.length})
-            </button>
-          ) : null}
-          {canSave ? (
-            <button type="button" class="text-button" onClick={() => saved.save(typed)}>
-              Save question
-            </button>
-          ) : null}
-        </div>
+        {turns.length === 0 ? (
+          <div class="saved-questions-bar">
+            {saved.questions.length > 0 ? (
+              <button type="button" class="text-button" onClick={() => setShowSaved(true)}>
+                Saved questions ({saved.questions.length})
+              </button>
+            ) : null}
+            {canSave ? (
+              <button type="button" class="text-button" onClick={() => saved.save(typed)}>
+                Save question
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {showSaved && saved.questions.length > 0 ? (
-          <ul class="saved-questions" aria-label="Saved questions">
-            {saved.questions.map((q) => (
-              <li key={q}>
-                <button type="button" class="saved-question" onClick={() => use(q)}>
-                  {q}
-                </button>
-                <button
-                  type="button"
-                  class="text-button forget"
-                  aria-label={`Forget "${q}"`}
-                  onClick={() => saved.forget(q)}
-                >
-                  ×
-                </button>
-              </li>
-            ))}
-          </ul>
+          <Modal title="Saved questions" shape="sheet" onClose={() => setShowSaved(false)}>
+            <ul class="saved-questions">
+              {saved.questions.map((q) => (
+                <li key={q}>
+                  <button type="button" class="saved-question" onClick={() => use(q)}>
+                    {q}
+                  </button>
+                  <button
+                    type="button"
+                    class="text-button forget"
+                    aria-label={`Forget "${q}"`}
+                    onClick={() => saved.forget(q)}
+                  >
+                    ×
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Modal>
         ) : null}
         {saved.error ? <div class="error-text">{saved.error}</div> : null}
       </form>

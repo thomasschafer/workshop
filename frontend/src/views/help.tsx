@@ -116,9 +116,9 @@ export function Help({ onShortcuts }: { onShortcuts: () => void }) {
         <h2>Discuss and notes</h2>
         <p>
           Discuss is for when you're stuck: it can see the puzzle and your code, won't change
-          anything, and won't give the answer away unless you ask. A question you ask often can be
-          saved as you type it, then picked from Saved questions next time. Notes is for rough
-          thoughts; holding the button there adds what you say.
+          anything, and won't give the answer away unless you ask. A question you often start with
+          can be saved as you type it, then picked from Saved questions next time. Notes is for
+          rough thoughts; holding the button there adds what you say.
         </p>
       </section>
 

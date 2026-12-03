@@ -423,13 +423,14 @@ test("keeps everything across a reload", async () => {
   await expect(editor()).toContainText("return len(data.splitlines())");
 });
 
-test("saves questions to ask again, on the server so every device has them", async () => {
+test("saves questions to start a conversation with, on the server so every device has them", async () => {
   await page.getByRole("button", { name: "Discuss", exact: true }).click();
   const input = page.getByPlaceholder("Or type a question");
   const save = page.getByRole("button", { name: "Save question" });
   const open = page.getByRole("button", { name: /^Saved questions/ });
-  const list = page.getByRole("list", { name: "Saved questions" });
+  const sheet = page.getByRole("dialog", { name: "Saved questions" });
   const question = "How can I tidy my code? I like short functions.";
+  const pick = sheet.getByRole("button", { name: question, exact: true });
   await expect(save).toHaveCount(0);
   await expect(open).toHaveCount(0);
 
@@ -444,28 +445,40 @@ test("saves questions to ask again, on the server so every device has them", asy
   // Picked into an empty field, it's the question; picked after something typed, it's added on.
   await input.fill("");
   await open.click();
-  await list.getByRole("button", { name: question, exact: true }).click();
+  await pick.click();
   await expect(input).toHaveValue(question);
-  await expect(list).toHaveCount(0);
+  await expect(sheet).toHaveCount(0);
   await input.fill("This is for part one.");
   await open.click();
-  await list.getByRole("button", { name: question, exact: true }).click();
+  await pick.click();
   await expect(input).toHaveValue(`This is for part one.\n\n${question}`);
+
+  // Escape closes the sheet, leaving the conversation open beneath it.
+  await open.click();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(input).toBeVisible();
+
+  // They're for starting a conversation, so they're gone once it's started.
   await input.press("Enter");
   await expect(page.locator(".turn.user").last()).toHaveText(
     `This is for part one.\n\n${question}`,
   );
   await expect(page.locator(".turn.coach").last()).toContainText("after 1 question(s)");
+  await input.fill("Another question to save");
+  await expect(open).toHaveCount(0);
+  await expect(save).toHaveCount(0);
+  await input.fill("");
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(page.locator(".turn")).toHaveCount(0);
 
   // They're kept across a reload, and can be forgotten.
   await page.reload();
   await open.click();
-  await list.getByRole("button", { name: `Forget "${question}"` }).click();
+  await sheet.getByRole("button", { name: `Forget "${question}"` }).click();
   await expect(open).toHaveCount(0);
+  await expect(sheet).toHaveCount(0);
   await expect.poll(() => JSON.parse(readFileSync(stored, "utf8"))).toEqual([]);
-
-  await page.getByRole("button", { name: "Clear" }).click();
-  await expect(page.locator(".turn")).toHaveCount(0);
 });
 
 test("shows the coach the notes, and gets its reply however the connection goes", async () => {
