@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import { createECDH, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type BrowserContext, devices, expect, type Page } from "@playwright/test";
@@ -30,46 +31,131 @@ test.beforeAll(async ({ browser }) => {
     baseURL: `http://127.0.0.1:${AUTHOR_PORT}`,
   });
   phone = await context.newPage();
-  await phone.goto(`/pack?token=${token()}`);
+  await phone.goto(`/?token=${token()}`);
 });
 
 test.afterAll(async () => {
   await context?.close();
 });
 
-test("tops up the pack, adding what both models agree on and queueing the rest", async () => {
-  const author = phone.getByRole("region", { name: "Author" });
-  await expect(author).toContainText("writer with fakewriter writes up to 3 items");
-  // Why the reviewer is the one it is.
-  await expect(author).toContainText(
+test("shows the Author row on the home screen, pacing status, pause/resume, Packs link and standing notes", async () => {
+  // Home screen's Progress section shows the Author row with its current pacing status.
+  const authorRow = phone.getByRole("button", { name: /^Author/ });
+  await expect(authorRow).toContainText("Waiting: plenty to practise");
+  await authorRow.tap();
+  await expect(phone).toHaveURL(/\/author$/);
+
+  const status = phone.getByRole("region", { name: "Status" });
+  await expect(status).toContainText("Sample pack");
+  await expect(status).toContainText(/Waiting: \d+ items you haven't tried/);
+  await expect(status).toContainText("writer with fakewriter writes up to 3 items");
+  await expect(status).toContainText(
     "The reviewer is set under [author] in your config, and uses another provider than the writer's.",
   );
-  // It's scheduled to run by itself weekly, and has just run, so it's next due in a week.
+  // Scheduled weekly, and run just now, so its next check is in a week.
   const due = await phone.evaluate(() =>
-    new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toLocaleString(undefined, {
+    new Date(Date.now() + 7 * 24 * 60 * 60 * 1000).toLocaleDateString(undefined, {
       weekday: "short",
       day: "numeric",
       month: "short",
     }),
   );
-  await expect(author).toContainText("Runs by itself every 7 days. Next run: ");
-  await expect(author).toContainText(due);
-  await author.getByRole("button", { name: "Top up" }).tap();
-  const last = phone.getByRole("region", { name: "Last run" });
-  await expect(last).toContainText("Last run: 1 item added in commit", { timeout: 30_000 });
-  await expect(last).toContainText("1 item waiting for approval");
+  await expect(status).toContainText("Checks every 7 days. Next check: ");
+  await expect(status).toContainText(due);
+
+  // Pause persists across reloads, updates the home screen row, and links from Packs.
+  await phone.getByRole("button", { name: "Pause" }).tap();
+  await expect(status).toContainText("Paused: scheduled runs won't happen until you resume them.");
+  await expect(phone.getByRole("button", { name: "Resume" })).toBeVisible();
+  await phone.reload();
+  await expect(phone.getByRole("button", { name: "Resume" })).toBeVisible();
+
+  await phone.getByRole("button", { name: "Home" }).tap();
+  await expect(phone).toHaveURL(/\/$/);
+  await expect(phone.getByRole("button", { name: /^Author/ })).toContainText("Paused");
+
+  // Packs links to the Author screen instead of rendering it inline.
+  await phone.getByRole("button", { name: /^Packs/ }).tap();
+  await expect(phone).toHaveURL(/\/pack$/);
+  await expect(phone.getByRole("button", { name: "Top up now" })).toHaveCount(0);
+  const packAuthorLink = phone.getByRole("button", { name: /^Author/ });
+  await expect(packAuthorLink).toContainText("Paused");
+  await packAuthorLink.tap();
+  await expect(phone).toHaveURL(/\/author$/);
+
+  await phone.getByRole("button", { name: "Resume" }).tap();
+  await expect(phone.getByRole("button", { name: "Pause" })).toBeVisible();
+
+  // Standing notes per pack save and survive reloads.
+  const notes = phone.getByRole("region", { name: "Notes for the author" });
+  const notesBox = notes.getByLabel("Sample pack");
+  await notesBox.fill("Short items only for now");
+  await notes.getByRole("button", { name: "Save notes" }).tap();
+  await expect(phone.getByRole("status")).toContainText("Notes saved for Sample pack.");
+  await phone.reload();
+  await expect(
+    phone.getByRole("region", { name: "Notes for the author" }).getByLabel("Sample pack"),
+  ).toHaveValue("Short items only for now");
+
+  const width = phone.viewportSize()?.width ?? 0;
+  expect(await phone.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+    width,
+  );
+});
+
+test("tops up the pack, records run history, answers by choice, dismisses questions, and approves queued items", async () => {
+  await phone.goto("/author");
+  await phone.getByRole("button", { name: "Top up now" }).tap();
+
+  // The run appears at the top of Run history and expands to its full details.
+  const historyList = phone.getByRole("list", { name: "Run history" }).locator(":scope > li");
+  await expect(historyList).toHaveCount(1, { timeout: 30_000 });
+  const latest = historyList.first();
+  await expect(latest).toContainText("Sample pack");
+  await expect(latest).toContainText("1 added, 1 waiting");
+  await latest.locator("summary").tap();
+  await expect(latest).toContainText("From the app");
+  await expect(latest).toContainText("items/author/linear-scan.md");
+  await expect(latest).toContainText("items/author/vague-scan.md");
+  await expect(latest).toContainText("Would you like more on sorting?");
+
   expect(commits()[0]).toBe(
     "Add an item from the author: What does finding the largest of n numbers…",
   );
-  // Nothing's left uncommitted in the pack.
   expect(execFileSync("git", ["status", "--porcelain"], { cwd: pack, encoding: "utf8" })).toBe("");
 
-  // Its question can be answered for the next run.
-  const asks = phone.getByRole("region", { name: "The author asks" });
-  await expect(asks).toContainText("Would you like more on sorting?");
-  await asks.getByLabel("Your answer").fill("Yes, please");
-  await asks.getByRole("button", { name: "Answer" }).tap();
+  // Questions show choices as tappable buttons alongside free text, plus Dismiss and Dismiss all.
+  const questions = phone.getByRole("region", { name: "Questions" });
+  const items = questions.getByRole("list", { name: "Questions" }).locator(":scope > li");
+  await expect(items).toHaveCount(3);
+  const firstQuestion = items.nth(0);
+  await expect(firstQuestion).toContainText("Would you like more on sorting?");
+  // With only one pack, the pack name isn't repeated on each question.
+  await expect(firstQuestion).not.toContainText("Sample pack");
+  const yesChoice = firstQuestion.getByRole("button", { name: "Yes, please" });
+  await yesChoice.tap();
   await expect(phone.getByRole("status")).toContainText("the next run will see your answer");
+  await expect(yesChoice).toHaveAttribute("aria-pressed", "true");
+  await expect(firstQuestion).toContainText("Answered: Yes, please");
+
+  // Home row reflects the remaining unanswered questions and item waiting for approval.
+  await phone.getByRole("button", { name: "Home" }).tap();
+  await expect(phone.getByRole("button", { name: /^Author/ })).toContainText(
+    "2 questions · 1 waiting for approval",
+  );
+  await phone.getByRole("button", { name: /^Author/ }).tap();
+  await expect(phone).toHaveURL(/\/author$/);
+
+  // Dismiss a single question, then Dismiss all remaining unanswered questions (keeping answered).
+  const secondQuestion = items.filter({ hasText: "Should new items be shorter?" });
+  await secondQuestion.getByRole("button", { name: "Dismiss" }).tap();
+  await expect(items).toHaveCount(2);
+  await expect(questions).not.toContainText("Should new items be shorter?");
+
+  await questions.getByRole("button", { name: "Dismiss all" }).tap();
+  await expect(items).toHaveCount(1);
+  await expect(questions).toContainText("Would you like more on sorting?");
+  await expect(questions).not.toContainText("Any topic to focus on next?");
 
   // The one they couldn't agree on waits, with what they said.
   const waiting = phone.getByRole("list", { name: "Waiting for approval" }).locator(":scope > li");
@@ -87,6 +173,7 @@ test("tops up the pack, adding what both models agree on and queueing the rest",
 });
 
 test("imports a question into the pack as a draft", async () => {
+  await phone.goto("/pack");
   const form = phone.getByRole("region", { name: "Add a question" });
   await form.getByLabel("The question").fill("What does a hash table's worst lookup cost?");
   await form.getByLabel("Where it's from (optional)").fill("A friend's quiz");
@@ -120,16 +207,19 @@ test("answers a Teach me lesson request by writing a lesson, revising on audit, 
   await expect(phone.locator(".learn-answer")).toContainText("Lesson requested");
   await expect(phone.locator(".learn-sync")).toHaveText("Saved");
 
-  // Packs lists the request under the author; Top up writes a lesson (revised after reviewer audit)
+  // Author lists the request; Top up now writes a lesson (revised after reviewer audit)
   // with 3 new items and links the requested card to it.
-  await phone.goto("/pack");
+  await phone.goto("/author");
   const requests = phone.getByRole("list", { name: "Lesson requests" });
   await expect(requests).toBeVisible();
 
-  const author = phone.getByRole("region", { name: "Author" });
-  await author.getByRole("button", { name: "Top up" }).tap();
-  const last = phone.getByRole("region", { name: "Last run" });
-  await expect(last).toContainText("4 items added, 1 item linked in commit", { timeout: 30_000 });
+  await phone.getByRole("button", { name: "Top up now" }).tap();
+  const historyList = phone.getByRole("list", { name: "Run history" }).locator(":scope > li");
+  await expect(historyList).toHaveCount(2, { timeout: 30_000 });
+  const latest = historyList.first();
+  await expect(latest).toContainText("4 added, 1 linked");
+  await latest.locator("summary").tap();
+  await expect(latest).toContainText("sorting-stability");
   await expect(phone.getByRole("list", { name: "Lesson requests" })).toHaveCount(0);
   // The lesson file was revised on the reviewer's audit objection and committed cleanly.
   const lessonFile = readFileSync(
@@ -147,6 +237,152 @@ test("answers a Teach me lesson request by writing a lesson, revising on audit, 
   expect(execFileSync("git", ["status", "--porcelain"], { cwd: pack, encoding: "utf8" })).toBe("");
 });
 
+test("warns on the home screen when notifications have stopped, and lets you dismiss or turn them back on", async ({
+  browser,
+}) => {
+  const ecdh = createECDH("prime256v1");
+  ecdh.generateKeys();
+  const subscription = {
+    endpoint: "http://127.0.0.1:9/push/device",
+    expirationTime: null,
+    keys: {
+      p256dh: ecdh.getPublicKey().toString("base64url"),
+      auth: randomBytes(16).toString("base64url"),
+    },
+  };
+
+  // Without mobile Safari emulation (which hides PushManager and Notification until added to the
+  // home screen in WebKit), matching workshop.spec.ts's notifications test.
+  const notifContext = await browser.newContext({
+    baseURL: `http://127.0.0.1:${AUTHOR_PORT}`,
+  });
+  await notifContext.grantPermissions(["notifications"]);
+  const device = await notifContext.newPage();
+  await device.addInitScript((json) => {
+    let current: PushSubscription | null = null;
+    const fake = {
+      endpoint: json.endpoint,
+      toJSON: () => json,
+      unsubscribe: async () => {
+        current = null;
+        return true;
+      },
+    } as unknown as PushSubscription;
+    PushManager.prototype.subscribe = async () => {
+      current = fake;
+      return fake;
+    };
+    PushManager.prototype.getSubscription = async () => current;
+    Object.defineProperty(Notification, "permission", { get: () => "granted" });
+    Notification.requestPermission = async () => "granted";
+  }, subscription);
+
+  await device.goto(`/?token=${token()}`);
+  const notice = device.getByRole("status", { name: "Notifications" });
+  await expect(notice).toContainText("Notifications have stopped on this device.");
+
+  // On the Author screen, a device without notifications is offered a button to turn them on.
+  await device.getByRole("button", { name: /^Author/ }).click();
+  await expect(device).toHaveURL(/\/author$/);
+  await expect(device.getByRole("region", { name: "Notifications" })).toContainText(
+    "The author's questions arrive as notifications",
+  );
+  await expect(device.getByRole("button", { name: "Turn notifications on" })).toBeVisible();
+
+  // Back home: dismissing hides the stopped notice on this device across reloads.
+  await device.getByRole("button", { name: "Home" }).click();
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "Dismiss" }).click();
+  await expect(notice).toHaveCount(0);
+  await device.reload();
+  await expect(notice).toHaveCount(0);
+
+  // Clearing the device dismissal brings it back; turning notifications back on subscribes and hides both.
+  await device.evaluate(() => localStorage.removeItem("workshop:notifications-stopped-dismissed"));
+  await device.reload();
+  await expect(notice).toBeVisible();
+  await notice.getByRole("button", { name: "Turn back on" }).click();
+  await expect(notice).toHaveCount(0);
+
+  await device.getByRole("button", { name: /^Author/ }).click();
+  await expect(device.getByRole("button", { name: "Turn notifications on" })).toHaveCount(0);
+
+  await notifContext.close();
+});
+
+test("shows each question's pack name on the Author screen when the learner has multiple packs", async ({
+  browser,
+}) => {
+  const multiContext = await browser.newContext({
+    ...devices["Pixel 7"],
+    baseURL: `http://127.0.0.1:${AUTHOR_PORT}`,
+  });
+  const page = await multiContext.newPage();
+  await page.route("**/api/author", async (route) => {
+    if (route.request().method() !== "GET") {
+      await route.continue();
+      return;
+    }
+    const response = await route.fetch();
+    const body = (await response.json()) as {
+      packs: { id: string; name: string; notes: string; pacing: unknown }[];
+      questions: {
+        id: string;
+        pack?: string;
+        text: string;
+        choices: string[];
+        asked_at: number;
+        answer: string | null;
+      }[];
+    };
+    body.packs.push({
+      id: "side",
+      name: "Side project",
+      notes: "",
+      pacing: body.packs[0]?.pacing ?? null,
+    });
+    body.questions = [
+      {
+        id: "q-sample",
+        pack: "sample",
+        text: "More graph cards?",
+        choices: ["Yes", "No"],
+        asked_at: 1,
+        answer: null,
+      },
+      {
+        id: "q-side",
+        pack: "side",
+        text: "Focus on parsers?",
+        choices: [],
+        asked_at: 2,
+        answer: null,
+      },
+      {
+        id: "q-legacy",
+        text: "Older question without a pack?",
+        choices: [],
+        asked_at: 3,
+        answer: null,
+      },
+    ];
+    await route.fulfill({ response, json: body });
+  });
+
+  await page.goto(`/author?token=${token()}`);
+  const items = page.getByRole("list", { name: "Questions" }).locator(":scope > li");
+  await expect(items).toHaveCount(3);
+  await expect(items.nth(0)).toContainText("Sample pack");
+  await expect(items.nth(0)).toContainText("More graph cards?");
+  await expect(items.nth(1)).toContainText("Side project");
+  await expect(items.nth(1)).toContainText("Focus on parsers?");
+  await expect(items.nth(2)).toContainText("Older question without a pack?");
+  await expect(items.nth(2)).not.toContainText("Sample pack");
+  await expect(items.nth(2)).not.toContainText("Side project");
+
+  await multiContext.close();
+});
+
 test("makes up a brief for a design prompt without one, and keeps it across a reload", async () => {
   const key = `sample/${UNBRIEFED_DESIGN}`;
   await phone.goto(`/design/${key}`);
@@ -156,7 +392,7 @@ test("makes up a brief for a design prompt without one, and keeps it across a re
     await coach.getByLabel("Your question").fill(question);
     await coach.getByRole("button", { name: "Ask the coach" }).tap();
     await expect(coach.locator(".design-turn.coach")).toHaveCount(answers);
-    return coach.locator(".design-turn.coach").last().innerText();
+    return (await coach.locator(".design-turn.coach").last().textContent()) ?? "";
   };
   // The made-up brief's peak is drawn afresh each time one's made.
   const first = await ask("How many requests at peak?", 1);

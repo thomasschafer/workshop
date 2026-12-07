@@ -9,7 +9,7 @@
   margin: 0;
 }
 
-/* A section within another, such as the author's queue, set apart from what's above it. */
+/* A section within another, set apart from what's above it. */
 .pack-section .pack-section {
   margin-top: 8px;
 }
@@ -86,14 +86,169 @@
   font-size: 14px;
 }
 
-.pack-last p {
-  margin: 0;
-}
-
 .pack-import .pack-skill input {
   flex: none;
   width: 18px;
   height: 18px;
   min-height: 0;
   margin: 0;
+}
+
+.author-headline {
+  font-weight: 500;
+}
+
+.author-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.author-actions .pill {
+  min-height: 44px;
+  min-width: 96px;
+}
+
+.author-section-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.author-section-header .tracks-heading {
+  margin: 0;
+}
+
+.author-question {
+  gap: 8px;
+}
+
+.author-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.author-choices .pill {
+  min-height: 40px;
+  text-align: left;
+  white-space: normal;
+}
+
+.author-question-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 14px;
+}
+
+.author-notes-form {
+  gap: 8px;
+}
+
+.author-notes-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 76px;
+  padding: 10px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  resize: vertical;
+}
+
+.author-notes-actions {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.author-run-row {
+  padding: 0;
+}
+
+.author-run {
+  width: 100%;
+}
+
+.author-run-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 12px 14px;
+  cursor: pointer;
+  list-style: none;
+  min-width: 0;
+}
+
+.author-run-summary::-webkit-details-marker {
+  display: none;
+}
+
+.author-run-summary::before {
+  content: "▸";
+  flex: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.author-run[open] > .author-run-summary::before {
+  content: "▾";
+}
+
+.author-run-when {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+
+.author-run-pack {
+  flex: none;
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.author-run-outcome {
+  flex: 1;
+  min-width: 0;
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-align: right;
+}
+
+.author-run-details {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 14px 12px;
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.author-run-details p {
+  margin: 0;
+}
+
+.author-run-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.author-run-group ul {
+  margin: 0;
+  padding-left: 1.2em;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.author-notifications {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }

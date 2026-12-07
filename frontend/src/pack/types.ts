@@ -1,4 +1,4 @@
-// Types mirror the packs' routes in src/server/packs.rs.
+// Types mirror the packs' and author's routes in src/server/packs.rs and src/server/author.rs.
 
 export interface Draft {
   id: string;
@@ -49,14 +49,71 @@ export interface Written {
   linked?: Linked[];
 }
 
-export interface Report {
-  accepted: Written[];
-  /** Existing items linked to accepted lessons written in this run. */
-  linked?: Linked[];
-  queued: Written[];
-  dropped: Written[];
-  questions: string[];
-  put_back: string[];
+export interface PackPacing {
+  untried: number;
+  total: number;
+  started_last_28_days: number;
+  pace: number;
+  threshold: number;
+  pace_weeks: number;
+  weeks_left: number | null;
+  running_low: boolean;
+}
+
+export interface PackAuthorState {
+  id: string;
+  name: string;
+  notes: string;
+  pacing: PackPacing | null;
+  error?: string;
+}
+
+export type RunTrigger = "scheduled" | "app" | "command";
+
+export interface RunItem {
+  path: string;
+  label: string;
+  reason?: string | null;
+}
+
+export interface RunLink {
+  path: string;
+  label: string;
+  lesson: string;
+  segment?: number | null;
+}
+
+export interface AskedQuestion {
+  text: string;
+  choices?: string[];
+}
+
+export interface RunRecord {
+  pack: string | null;
+  pack_name?: string | null;
+  started_at: number;
+  finished_at: number;
+  trigger?: RunTrigger | null;
+  added: RunItem[];
+  linked: RunLink[];
+  queued: RunItem[];
+  dropped: RunItem[];
+  questions: AskedQuestion[];
+  put_back?: string[];
+  commit: string | null;
+  error: string | null;
+}
+
+export interface AuthorQuestion {
+  id: string;
+  /** The pack the run that asked this question was for, if recorded. */
+  pack?: string | null;
+  text: string;
+  choices: string[];
+  asked_at: number;
+  answer: string | null;
+  told?: boolean;
+  dismissed?: boolean;
 }
 
 export interface WaitingLessonRequest {
@@ -66,17 +123,25 @@ export interface WaitingLessonRequest {
   requested_at: number;
 }
 
+export interface AuthorSchedule {
+  /** Such as "every day" or "every 7 days". */
+  every: string;
+  /** The time of day it waits for, such as "02:00", on the server's clock. */
+  after: string | null;
+  /** When the next check is due, in milliseconds since 1970. */
+  next_at: number;
+}
+
 export interface AuthorStatus {
   running: boolean;
+  /** Whether scheduled runs are turned on in config. */
+  scheduled: boolean;
+  /** Whether scheduled runs are paused by the learner. */
+  paused: boolean;
+  /** Configured `pace_weeks` (0 means pacing is off). */
+  pace_weeks: number;
   /** When the server runs the author by itself, if it's scheduled to. */
-  schedule: {
-    /** Such as "every 7 days". */
-    every: string;
-    /** The time of day it waits for, such as "02:00", on the server's clock. */
-    after: string | null;
-    /** When the next run is due, in milliseconds since 1970. */
-    next_at: number;
-  } | null;
+  schedule: AuthorSchedule | null;
   /** Why the author can't run, if it can't. */
   unavailable: string | null;
   writer: string;
@@ -86,14 +151,11 @@ export interface AuthorStatus {
   /** Whether the reviewer uses the writer's own provider. */
   reviewer_shares_provider: boolean;
   max_items: number;
-  last: {
-    started_at: number;
-    finished_at: number;
-    report: Report | null;
-    commit: string | null;
-    error: string | null;
-  } | null;
+  /** Each of the learner's packs, with its standing notes and pacing state. */
+  packs: PackAuthorState[];
+  /** Recent runs, newest first (at most 50). */
+  history: RunRecord[];
   queue: { id: string; pack: string; at: number; item: Written }[];
-  questions: { id: string; text: string; asked_at: number; answer: string | null }[];
+  questions: AuthorQuestion[];
   lesson_requests?: WaitingLessonRequest[];
 }

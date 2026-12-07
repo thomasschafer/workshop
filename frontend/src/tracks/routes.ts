@@ -15,7 +15,9 @@ export type Route =
   | { screen: "mistakes" }
   /** Progress towards a goal of the packs', by its id, or the list of goals. */
   | { screen: "goals"; goal: string | null }
-  /** The packs: topping them up, items waiting for approval, importing and flagged items. */
+  /** The author: status, pause/resume, questions, notes, approval queue and run history. */
+  | { screen: "author" }
+  /** The packs: flagged items, drafts, and importing questions. */
   | { screen: "pack" };
 
 const HOME_PATH = "/";
@@ -28,6 +30,7 @@ const LABS_PATH = "/labs";
 const ROUNDS_PATH = "/rounds";
 const MISTAKES_PATH = "/mistakes";
 const GOALS_PATH = "/goals";
+const AUTHOR_PATH = "/author";
 const PACK_PATH = "/pack";
 const SLUG = /^[a-z0-9-]+$/;
 
@@ -77,6 +80,7 @@ export function routeOf(pathname: string, search: string): Route {
     }
   }
   if (pathname === MISTAKES_PATH) return { screen: "mistakes" };
+  if (pathname === AUTHOR_PATH) return { screen: "author" };
   if (pathname === PACK_PATH) return { screen: "pack" };
   if (pathname === GOALS_PATH) return { screen: "goals", goal: null };
   if (pathname.startsWith(`${GOALS_PATH}/`)) {
@@ -111,6 +115,8 @@ export function pathOf(route: Route): string {
       return MISTAKES_PATH;
     case "goals":
       return route.goal === null ? GOALS_PATH : `${GOALS_PATH}/${route.goal}`;
+    case "author":
+      return AUTHOR_PATH;
     case "pack":
       return PACK_PATH;
   }

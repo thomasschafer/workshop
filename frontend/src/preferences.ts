@@ -78,6 +78,12 @@ export const puzzleOffered = new DevicePreference<string>("workshop:puzzle-offer
 /** Whether Workshop's own keyboard keeps learning where its keys are touched, as they're typed. */
 export const learnKeys = flag("workshop:learn-keys", true);
 
+/** Whether the learner dismissed the "notifications have stopped" notice on this device. */
+export const notificationsStoppedDismissed = flag(
+  "workshop:notifications-stopped-dismissed",
+  false,
+);
+
 /**
  * Where code checking and running happen on this device: always on the server, automatically
  * falling back to on-device when disconnected, or preferring on-device.

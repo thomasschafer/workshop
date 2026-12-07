@@ -4,7 +4,7 @@
 //! on the branch it's on, and never pushed; items waiting for approval and questions for the
 //! learner are kept in Workshop's data directory.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -12,8 +12,8 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use workshop_author::{
-    Brief, LessonRequest, Limits, Linked, Models, Report, SkillCoverage, TooEasy, WeakSkill,
-    Written,
+    AskedQuestion, Brief, LessonRequest, Limits, Linked, Models, Report, SkillCoverage, TooEasy,
+    WeakSkill, Written,
 };
 use workshop_learning::{Clock, SkillMastery};
 use workshop_pack::{Content, Item, Kind, Lesson, Pack};
@@ -28,6 +28,20 @@ pub mod schedule;
 
 /// How far back mistakes count towards what the author writes about.
 const MISTAKES_MS: i64 = 30 * workshop_learning::schedule::DAY_MS;
+
+/// How far back new items started count towards the learner's pace: four weeks.
+const PACE_WINDOW_MS: i64 = 28 * workshop_learning::schedule::DAY_MS;
+
+/// Even at a slow or zero pace, keep at least this many untried items in a pack before a
+/// scheduled check writes more.
+pub const MIN_UNTRIED: usize = 5;
+
+/// How many past runs are kept in `history.json`.
+pub const MAX_HISTORY: usize = 50;
+
+const HISTORY_FILE: &str = "history.json";
+const LEGACY_LAST_RUN_FILE: &str = "last-run.json";
+const NOTES_FILE: &str = "notes.json";
 
 /// The author's own files, in Workshop's data directory.
 pub struct Desk {
@@ -49,15 +63,242 @@ pub struct Queued {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Question {
     pub id: String,
+    /// The pack the run that asked this question was for, if recorded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<String>,
     pub text: String,
+    /// Two to four short choices offered by the writer, if any.
+    #[serde(default)]
+    pub choices: Vec<String>,
     pub asked_at: i64,
     pub answer: Option<String>,
     /// Whether a run has been told the answer, after which it's no longer shown.
     #[serde(default)]
     pub told: bool,
+    /// Whether the learner dismissed the question without answering it.
+    #[serde(default)]
+    pub dismissed: bool,
 }
 
-/// How the last run went.
+/// Whether `question` belongs to `pack_id` (or predates per-pack tagging).
+fn question_for_pack(question: &Question, pack_id: &str) -> bool {
+    question.pack.as_deref().is_none_or(|p| p == pack_id)
+}
+
+/// How a run was started.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RunTrigger {
+    Scheduled,
+    App,
+    Command,
+}
+
+/// An item recorded in a run's history: its path, label, and (for queued or left-out items) why.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunItem {
+    pub path: String,
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+}
+
+/// An existing short item linked to a new lesson, as recorded in a run's history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunLink {
+    pub path: String,
+    pub label: String,
+    pub lesson: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub segment: Option<usize>,
+}
+
+/// One run in the author's history, kept newest first in `history.json`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunRecord {
+    /// The pack's id, if the run got as far as loading one.
+    pub pack: Option<String>,
+    /// The pack's display name, if loaded.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack_name: Option<String>,
+    pub started_at: i64,
+    pub finished_at: i64,
+    /// How the run was started, or None for an older `last-run.json` entry migrated into history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<RunTrigger>,
+    #[serde(default)]
+    pub added: Vec<RunItem>,
+    #[serde(default)]
+    pub linked: Vec<RunLink>,
+    #[serde(default)]
+    pub queued: Vec<RunItem>,
+    #[serde(default)]
+    pub dropped: Vec<RunItem>,
+    #[serde(default)]
+    pub questions: Vec<AskedQuestion>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub put_back: Vec<String>,
+    /// The commit accepted items went into, if the pack is a git repo.
+    pub commit: Option<String>,
+    pub error: Option<String>,
+}
+
+impl RunRecord {
+    fn from_run(
+        pack: Option<String>,
+        pack_name: Option<String>,
+        trigger: Option<RunTrigger>,
+        last: &LastRun,
+    ) -> Self {
+        let to_item = |item: &Written, with_reason: bool| RunItem {
+            path: item.path.clone(),
+            label: item.label.clone(),
+            reason: with_reason.then(|| item.reason.clone()).flatten(),
+        };
+        let (added, linked, queued, dropped, questions, put_back) = match &last.report {
+            Some(report) => (
+                report.accepted.iter().map(|i| to_item(i, false)).collect(),
+                report
+                    .linked
+                    .iter()
+                    .map(|l| RunLink {
+                        path: l.path.clone(),
+                        label: l.label.clone(),
+                        lesson: l.lesson.clone(),
+                        segment: l.segment,
+                    })
+                    .collect(),
+                report.queued.iter().map(|i| to_item(i, true)).collect(),
+                report.dropped.iter().map(|i| to_item(i, true)).collect(),
+                report.questions.clone(),
+                report.put_back.clone(),
+            ),
+            None => (
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+                Vec::new(),
+            ),
+        };
+        Self {
+            pack,
+            pack_name,
+            started_at: last.started_at,
+            finished_at: last.finished_at,
+            trigger,
+            added,
+            linked,
+            queued,
+            dropped,
+            questions,
+            put_back,
+            commit: last.commit.clone(),
+            error: last.error.clone(),
+        }
+    }
+
+    fn from_legacy(last: LastRun) -> Self {
+        Self::from_run(None, None, None, &last)
+    }
+}
+
+/// How full a pack is of items the learner hasn't tried yet, relative to their pace of starting
+/// new ones over the last four weeks.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PackPacing {
+    /// Items that count for pacing that have never been attempted, aren't retired and aren't
+    /// flagged as wrong.
+    pub untried: usize,
+    /// All items in the pack that count for pacing.
+    pub total: usize,
+    /// Counting items attempted for the first time over the last 28 days.
+    pub started_last_28_days: usize,
+    /// New items started per week (`started_last_28_days / 4`).
+    pub pace: f64,
+    /// Minimum untried items before a scheduled run writes more: `max(5, ceil(pace_weeks * pace))`,
+    /// or 0 when pacing is off (`pace_weeks == 0`).
+    pub threshold: usize,
+    /// Configured `pace_weeks` (0 means pacing is off).
+    pub pace_weeks: u32,
+    /// Weeks of untried items left at the current pace, or None when no new items were started
+    /// over the last 28 days.
+    pub weeks_left: Option<f64>,
+    /// Whether a scheduled check should run for this pack (always true when `pace_weeks == 0`).
+    pub running_low: bool,
+}
+
+/// Measures whether `pack` is running low on untried items at the learner's pace over the last
+/// 28 days.
+pub fn pacing(learning: &Learning, pack: &Pack, pace_weeks: u32, now: i64) -> Result<PackPacing> {
+    let goal_skills: BTreeSet<&str> = pack
+        .manifest
+        .goals
+        .iter()
+        .flat_map(|goal| goal.skills.iter().map(String::as_str))
+        .collect();
+    let has_goals = !pack.manifest.goals.is_empty();
+
+    let first_attempts = learning.store().first_attempts()?;
+    let retirements = learning.store().retirements()?;
+    let flags = learning.store().flags()?;
+    let since = now - PACE_WINDOW_MS;
+
+    let mut total = 0;
+    let mut untried = 0;
+    let mut started_last_28_days = 0;
+    for item in &pack.items {
+        if item.kind == Kind::Lesson {
+            continue;
+        }
+        if has_goals
+            && !item
+                .skills
+                .iter()
+                .any(|skill| goal_skills.contains(skill.as_str()))
+        {
+            continue;
+        }
+        total += 1;
+        let key = format!("{}/{}", pack.manifest.id, item.id);
+        let first = first_attempts.get(&key).copied();
+        let retired = retirements.get(&key).is_some_and(|r| r.is_retired());
+        let flagged = flags.contains_key(&key);
+        if first.is_none() && !retired && !flagged {
+            untried += 1;
+        }
+        if first.is_some_and(|at| at >= since) {
+            started_last_28_days += 1;
+        }
+    }
+
+    let pace = started_last_28_days as f64 / 4.0;
+    let (threshold, running_low) = if pace_weeks == 0 {
+        (0, true)
+    } else {
+        let wanted = u64::from(pace_weeks)
+            .saturating_mul(started_last_28_days as u64)
+            .div_ceil(4);
+        let threshold = MIN_UNTRIED.max(usize::try_from(wanted).unwrap_or(usize::MAX));
+        (threshold, untried < threshold)
+    };
+    let weeks_left = (started_last_28_days > 0).then(|| untried as f64 / pace);
+
+    Ok(PackPacing {
+        untried,
+        total,
+        started_last_28_days,
+        pace,
+        threshold,
+        pace_weeks,
+        weeks_left,
+        running_low,
+    })
+}
+
+/// How the last run went, returned in full from [`run`] and used to migrate old `last-run.json`
+/// files into `history.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LastRun {
     pub started_at: i64,
@@ -122,8 +363,81 @@ impl Desk {
         self.read("questions.json")
     }
 
-    pub fn last_run(&self) -> Result<Option<LastRun>> {
-        self.read("last-run.json")
+    /// Past runs, newest first (at most [`MAX_HISTORY`]). If no `history.json` exists yet but a
+    /// legacy `last-run.json` does, migrates it as the first entry and removes `last-run.json`.
+    pub fn history(&self) -> Result<Vec<RunRecord>> {
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.read_history_locked()
+    }
+
+    fn read_history_locked(&self) -> Result<Vec<RunRecord>> {
+        if self.dir.join(HISTORY_FILE).exists() {
+            return self.read(HISTORY_FILE);
+        }
+        let legacy_path = self.dir.join(LEGACY_LAST_RUN_FILE);
+        if !legacy_path.exists() {
+            return Ok(Vec::new());
+        }
+        let legacy: Option<LastRun> = self.read(LEGACY_LAST_RUN_FILE)?;
+        let records: Vec<RunRecord> = legacy.into_iter().map(RunRecord::from_legacy).collect();
+        self.write(HISTORY_FILE, &records)?;
+        if let Err(err) = std::fs::remove_file(&legacy_path)
+            && err.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!("removing migrated {}: {err}", legacy_path.display());
+        }
+        Ok(records)
+    }
+
+    /// Prepends a run to `history.json`, keeping at most [`MAX_HISTORY`] entries.
+    pub fn record_run(&self, record: RunRecord) -> Result<()> {
+        let _guard = self
+            .lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut history = self.read_history_locked()?;
+        history.insert(0, record);
+        history.truncate(MAX_HISTORY);
+        self.write(HISTORY_FILE, &history)
+    }
+
+    /// Whether scheduled runs are paused by the learner.
+    pub fn is_paused(&self) -> Result<bool> {
+        schedule::is_paused(self)
+    }
+
+    /// Pauses or resumes scheduled runs, surviving restarts.
+    pub fn set_paused(&self, paused: bool) -> Result<()> {
+        schedule::set_paused(self, paused)
+    }
+
+    /// Standing notes from the learner for each pack, keyed by pack id.
+    pub fn notes(&self) -> Result<BTreeMap<String, String>> {
+        self.read(NOTES_FILE)
+    }
+
+    /// Standing notes for one pack, or None if none are set.
+    pub fn note(&self, pack: &str) -> Result<Option<String>> {
+        Ok(self
+            .notes()?
+            .get(pack)
+            .map(|n| n.trim().to_owned())
+            .filter(|n| !n.is_empty()))
+    }
+
+    /// Saves standing notes for a pack, clearing them when blank.
+    pub fn set_note(&self, pack: &str, text: &str) -> Result<()> {
+        let trimmed = text.trim();
+        self.change(NOTES_FILE, |notes: &mut BTreeMap<String, String>| {
+            if trimmed.is_empty() {
+                notes.remove(pack);
+            } else {
+                notes.insert(pack.to_owned(), trimmed.to_owned());
+            }
+        })
     }
 
     pub fn answer(&self, id: &str, answer: &str) -> Result<()> {
@@ -136,19 +450,51 @@ impl Desk {
                 .iter_mut()
                 .find(|q| q.id == id)
                 .with_context(|| format!("there's no question {id:?}"))?;
+            if question.dismissed {
+                bail!("question {id:?} has already been dismissed");
+            }
             question.answer = Some(answer.to_owned());
             anyhow::Ok(())
         })?
     }
 
-    fn ask(&self, text: &str, at: i64) -> Result<Question> {
+    /// Dismisses a single question so it isn't shown again or given to runs.
+    pub fn dismiss(&self, id: &str) -> Result<()> {
+        self.change("questions.json", |questions: &mut Vec<Question>| {
+            let question = questions
+                .iter_mut()
+                .find(|q| q.id == id)
+                .with_context(|| format!("there's no question {id:?}"))?;
+            question.dismissed = true;
+            anyhow::Ok(())
+        })?
+    }
+
+    /// Dismisses every unanswered question at once, returning how many were dismissed.
+    pub fn dismiss_all(&self) -> Result<usize> {
+        self.change("questions.json", |questions: &mut Vec<Question>| {
+            let mut count = 0;
+            for question in questions.iter_mut() {
+                if !question.told && !question.dismissed && question.answer.is_none() {
+                    question.dismissed = true;
+                    count += 1;
+                }
+            }
+            count
+        })
+    }
+
+    fn ask(&self, pack: &str, asked: &AskedQuestion, at: i64) -> Result<Question> {
         self.change("questions.json", |questions: &mut Vec<Question>| {
             let question = Question {
                 id: format!("q{at}-{}", questions.len() + 1),
-                text: text.to_owned(),
+                pack: Some(pack.to_owned()),
+                text: asked.text.clone(),
+                choices: asked.choices.clone(),
                 asked_at: at,
                 answer: None,
                 told: false,
+                dismissed: false,
             };
             questions.push(question.clone());
             question
@@ -283,10 +629,17 @@ async fn models(config: &Config, pack: &Pack, work_dir: &Path) -> Result<Provide
     })
 }
 
-/// What the author is told to write about: the pack's weakest skills, those in its goals first,
-/// the kinds of mistake made most, the skills whose problems were found too easy, how hard each
-/// skill's problems should be, and the learner's answers to its questions.
-fn brief(learning: &Learning, pack: &Pack, questions: &[Question], now: i64) -> Result<Brief> {
+/// What the author is told to write about: the learner's standing notes for the pack, its weakest
+/// skills, those in its goals first, the kinds of mistake made most, the skills whose problems
+/// were found too easy, how hard each skill's problems should be, and the learner's answers to its
+/// questions.
+fn brief(
+    learning: &Learning,
+    pack: &Pack,
+    notes: Option<String>,
+    questions: &[Question],
+    now: i64,
+) -> Result<Brief> {
     let in_pack = |key: &str| {
         key.split_once('/')
             .is_some_and(|(p, _)| p == pack.manifest.id)
@@ -351,7 +704,7 @@ fn brief(learning: &Learning, pack: &Pack, questions: &[Question], now: i64) -> 
         .collect();
     let answers = questions
         .iter()
-        .filter(|q| !q.told)
+        .filter(|q| !q.told && !q.dismissed && question_for_pack(q, &pack.manifest.id))
         .filter_map(|q| q.answer.clone().map(|a| (q.text.clone(), a)))
         .collect();
     let levels = workshop_learning::levels(&learning.store().all_attempts()?, |key| {
@@ -469,6 +822,7 @@ fn brief(learning: &Learning, pack: &Pack, questions: &[Question], now: i64) -> 
         })
         .collect();
     Ok(Brief {
+        notes,
         lesson_requests,
         skill_coverage,
         weakest,
@@ -527,7 +881,7 @@ pub fn notification(question: &str) -> workshop_push::Message {
     workshop_push::Message {
         title: "A question from the author".to_owned(),
         body: question.to_owned(),
-        url: "/pack".to_owned(),
+        url: "/author".to_owned(),
     }
 }
 
@@ -541,12 +895,26 @@ pub async fn run(
     desk: &Desk,
     notifier: Arc<workshop_push::Notifier>,
     pack: Option<&str>,
+    trigger: RunTrigger,
 ) -> Result<LastRun> {
     let Some(_lock) = desk.try_lock()? else {
         bail!("the author is already running");
     };
     let started_at = now_ms();
-    let outcome = run_locked(config, paths, learning, desk, notifier, pack, started_at).await;
+    let mut pack_id = pack.map(str::to_owned);
+    let mut pack_name = None;
+    let outcome = run_locked(
+        config,
+        paths,
+        learning,
+        desk,
+        notifier,
+        pack,
+        started_at,
+        &mut pack_id,
+        &mut pack_name,
+    )
+    .await;
     let last = match outcome {
         Ok((report, commit)) => LastRun {
             started_at,
@@ -563,10 +931,16 @@ pub async fn run(
             error: Some(format!("{err:#}")),
         },
     };
-    desk.write("last-run.json", &Some(last.clone()))?;
+    desk.record_run(RunRecord::from_run(
+        pack_id,
+        pack_name,
+        Some(trigger),
+        &last,
+    ))?;
     Ok(last)
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_locked(
     config: &Config,
     paths: &Paths,
@@ -575,9 +949,13 @@ async fn run_locked(
     notifier: Arc<workshop_push::Notifier>,
     pack: Option<&str>,
     started_at: i64,
+    pack_id_out: &mut Option<String>,
+    pack_name_out: &mut Option<String>,
 ) -> Result<(Report, Option<String>)> {
     let dir = pack_dir(config, pack)?;
     let loaded = Pack::load(&dir)?;
+    *pack_id_out = Some(loaded.manifest.id.clone());
+    *pack_name_out = Some(loaded.manifest.name.clone());
     let work_dir = desk.dir.join("runs").join(started_at.to_string());
     if work_dir.exists() {
         std::fs::remove_dir_all(&work_dir)?;
@@ -585,7 +963,8 @@ async fn run_locked(
     std::fs::create_dir_all(&work_dir)?;
     let models = models(config, &loaded, &work_dir).await?;
     let questions = desk.questions()?;
-    let brief = brief(learning, &loaded, &questions, started_at)?;
+    let notes = desk.note(&loaded.manifest.id)?;
+    let brief = brief(learning, &loaded, notes, &questions, started_at)?;
     let runtime = crate::coding::runtime(config, paths).await?;
     // The writer's programs never run outside a sandbox: without one, its coding and reading
     // items are left out, as they can't be checked.
@@ -594,12 +973,13 @@ async fn run_locked(
         unconfined: workshop_coding::Unconfined::Skip,
     };
     let sends = Mutex::new(Vec::new());
-    let ask = |question: &str| {
-        if let Err(err) = desk.ask(question, now_ms()) {
+    let pack_id_for_ask = loaded.manifest.id.clone();
+    let ask = |question: &AskedQuestion| {
+        if let Err(err) = desk.ask(&pack_id_for_ask, question, now_ms()) {
             tracing::warn!("keeping the author's question: {err:#}");
         }
         let notifier = notifier.clone();
-        let message = notification(question);
+        let message = notification(&question.text);
         // Sent as it's asked, while the run carries on.
         sends
             .lock()
@@ -635,7 +1015,12 @@ async fn run_locked(
     // The answers it was told are done with.
     let told: Vec<String> = questions
         .iter()
-        .filter(|q| q.answer.is_some() && !q.told)
+        .filter(|q| {
+            q.answer.is_some()
+                && !q.told
+                && !q.dismissed
+                && question_for_pack(q, &loaded.manifest.id)
+        })
         .map(|q| q.id.clone())
         .collect();
     desk.change("questions.json", |questions: &mut Vec<Question>| {
@@ -1030,7 +1415,15 @@ pub fn summary(last: &LastRun) -> String {
         ));
     }
     for question in &report.questions {
-        out.push_str(&format!("It asks: {question}\n"));
+        if question.choices.is_empty() {
+            out.push_str(&format!("It asks: {}\n", question.text));
+        } else {
+            out.push_str(&format!(
+                "It asks: {} ({})\n",
+                question.text,
+                question.choices.join(" / ")
+            ));
+        }
     }
     out
 }

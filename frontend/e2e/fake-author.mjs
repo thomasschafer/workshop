@@ -124,7 +124,11 @@ if (prompt.includes("<format>") && prompt.includes("Requests for lessons come fi
   console.log(
     JSON.stringify({
       items: [{ path: "items/author/linear-scan.md" }, { path: "items/author/vague-scan.md" }],
-      questions: ["Would you like more on sorting?"],
+      questions: [
+        { text: "Would you like more on sorting?", choices: ["Yes, please", "Not right now"] },
+        { text: "Should new items be shorter?", choices: ["Shorter", "Usual length"] },
+        "Any topic to focus on next?",
+      ],
     }),
   );
 } else if (prompt.includes("<objection>") && prompt.includes("sorting-stability")) {

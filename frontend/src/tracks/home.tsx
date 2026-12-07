@@ -3,8 +3,13 @@ import { errorMessage } from "../errors";
 import { loadMarkdown } from "../hooks/useMarkdown";
 import { utcOffset } from "../learning/local";
 import { learning } from "../learning/sync";
+import { notificationsStopped, turnNotificationsOn } from "../notifications";
 import { getSnapshot, putSnapshot } from "../offline/db";
 import { outbox } from "../offline/outbox";
+import { packApi } from "../pack/api";
+import { authorHomeSummary } from "../pack/status";
+import type { AuthorStatus } from "../pack/types";
+import { notificationsStoppedDismissed } from "../preferences";
 import { useReloadSafety } from "../update";
 import { tracksApi } from "./api";
 import "./home.css";
@@ -36,6 +41,10 @@ export function Home({
   const [learningVersion, setLearningVersion] = useState(0);
   const [outboxPending, setOutboxPending] = useState(() => outbox().pending);
   const [aWhile, setAWhileShown] = useState(() => hasAWhile());
+  const [authorStatus, setAuthorStatus] = useState<AuthorStatus | null>(null);
+  const [notifStopped, setNotifStopped] = useState(false);
+  const [notifBusy, setNotifBusy] = useState(false);
+  const [notifError, setNotifError] = useState<string | null>(null);
 
   const state = learning();
   const pending = state.syncStatus.pending + outboxPending;
@@ -115,6 +124,48 @@ export function Home({
     loadMarkdown().catch(() => {});
   }, []);
 
+  // Load the author's summary for the Progress row without blocking or breaking offline use.
+  useEffect(() => {
+    let cancelled = false;
+    packApi.author().then(
+      (loaded) => {
+        if (!cancelled) setAuthorStatus(loaded);
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt]);
+
+  // Warn once on this device if notifications were allowed but the server no longer has a
+  // subscription for it (for example after the push service ended it or the app's address moved).
+  useEffect(() => {
+    if (notificationsStoppedDismissed.get()) return;
+    let cancelled = false;
+    notificationsStopped()
+      .then((stopped) => {
+        if (!cancelled) setNotifStopped(stopped);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [attempt]);
+
+  const turnNotificationsBackOn = async () => {
+    setNotifBusy(true);
+    setNotifError(null);
+    try {
+      await turnNotificationsOn();
+      setNotifStopped(false);
+    } catch (e: unknown) {
+      setNotifError(errorMessage(e));
+    } finally {
+      setNotifBusy(false);
+    }
+  };
+
   // Re-patch whenever local learning state changes (e.g. offline attempts just recorded).
   void learningVersion;
   const home = snapshot
@@ -150,6 +201,38 @@ export function Home({
               Try again
             </button>
           </p>
+        ) : null}
+        {notifStopped ? (
+          <section class="home-notice" role="status" aria-label="Notifications">
+            <p>Notifications have stopped on this device.</p>
+            {notifError ? (
+              <p class="error-text" role="alert">
+                {notifError}
+              </p>
+            ) : null}
+            <div class="home-notice-actions">
+              <button
+                type="button"
+                class="pill primary"
+                disabled={notifBusy}
+                onClick={() => void turnNotificationsBackOn()}
+              >
+                {notifBusy ? "Turning on…" : "Turn back on"}
+              </button>
+              <button
+                type="button"
+                class="pill"
+                disabled={notifBusy}
+                onClick={() => {
+                  notificationsStoppedDismissed.set(true);
+                  setNotifStopped(false);
+                  setNotifError(null);
+                }}
+              >
+                Dismiss
+              </button>
+            </div>
+          </section>
         ) : null}
         {error && home === null ? (
           <div class="home-error">
@@ -230,7 +313,14 @@ export function Home({
                   [
                     [{ screen: "goals", goal: null }, "Goals", "How close each goal is"],
                     [{ screen: "mistakes" }, "Mistakes", "What's gone wrong, by kind"],
-                    [{ screen: "pack" }, "Packs", "Flagged cards, and keeping packs up to date"],
+                    [
+                      { screen: "author" },
+                      "Author",
+                      authorStatus
+                        ? authorHomeSummary(authorStatus)
+                        : "Writes new items for your packs",
+                    ],
+                    [{ screen: "pack" }, "Packs", "Flagged cards, drafts and adding questions"],
                   ] as const
                 ).map(([route, name, summary]) => (
                   <li key={name}>

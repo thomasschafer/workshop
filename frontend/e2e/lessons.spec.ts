@@ -428,7 +428,7 @@ test("holds a lesson's item until the next day, offers Teach me for its segment,
   await otherLink.close();
 });
 
-test("Teach me without a lesson records a request offline, shows the answer, syncs when online, and lists the request under Packs", async () => {
+test("Teach me without a lesson records a request offline, shows the answer, syncs when online, and lists the request on the Author screen", async () => {
   // Open Notes (kept-apart track): notes-plain has no lesson yet.
   await phone.goto("/practice/pack%3Anotes");
   await expect(phone.locator(".learn-sync")).toHaveText("Saved");
@@ -462,11 +462,11 @@ test("Teach me without a lesson records a request offline, shows the answer, syn
 
   await phone.getByRole("button", { name: "Next" }).tap();
 
-  // Back online: syncs the attempt and lesson request, and Packs lists the waiting request.
+  // Back online: syncs the attempt and lesson request, and the Author screen lists the request.
   await setOffline(context, link, false);
   await expect(phone.locator(".learn-sync")).toHaveText("Saved");
 
-  await phone.goto("/pack");
+  await phone.goto("/author");
   const requests = phone.getByRole("list", { name: "Lesson requests" });
   await expect(requests).toBeVisible();
   await expect(requests).toContainText("load factor range");
