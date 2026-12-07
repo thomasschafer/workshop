@@ -259,7 +259,10 @@ export function ProblemView({
             }
             void updateCachedCodingSession(itemKey, saved.session);
             if (sessionRef.current && saved.session.version !== undefined) {
-              const bumped = { ...sessionRef.current, version: saved.session.version };
+              const bumped = {
+                ...sessionRef.current,
+                version: saved.session.version,
+              };
               sessionRef.current = bumped;
               setSession(bumped);
             }
@@ -334,7 +337,10 @@ export function ProblemView({
           unsaved &&
           unsaved.at > fresh.session.updated_at &&
           sameSitting(unsaved.session, fresh.session)
-            ? { ...unsaved.session, version: fresh.session.version ?? unsaved.session.version }
+            ? {
+                ...unsaved.session,
+                version: fresh.session.version ?? unsaved.session.version,
+              }
             : fresh.session;
         if (adopted !== fresh.session) saver.schedule(adopted);
         else writeUnsaved(itemKey, null);
@@ -490,6 +496,8 @@ export function ProblemView({
       ),
     "Open a problem before asking about it.",
     () => change((s) => ({ ...s, hints: s.hints + 1 })),
+    // A project's changes are the server's to show the tutor.
+    () => (openedRef.current?.project ? null : (editor.current?.text() ?? null)),
   );
 
   const header = (
@@ -1020,7 +1028,11 @@ function PlanStep({
   boot,
   onNext,
   onSolve,
-}: StepProps & { boot: Bootstrap; onNext: () => void; onSolve: (() => void) | null }) {
+}: StepProps & {
+  boot: Bootstrap;
+  onNext: () => void;
+  onSolve: (() => void) | null;
+}) {
   const recall = session.mode === "recall";
   const setPlan = (plan: string) => change((s) => ({ ...s, plan }));
   const [checking, setChecking] = useState(false);
@@ -1140,7 +1152,9 @@ function PlanBox({
   change,
   serverDictation,
   notify,
-}: Pick<StepProps, "opened" | "session" | "change" | "notify"> & { serverDictation: boolean }) {
+}: Pick<StepProps, "opened" | "session" | "change" | "notify"> & {
+  serverDictation: boolean;
+}) {
   return (
     <div class="coding-plan-box">
       <label class="learn-question" for="coding-plan">
@@ -1928,7 +1942,10 @@ function ReviewStep({
   online,
   serverDictation,
   onFinish,
-}: StepProps & { serverDictation: boolean; onFinish: (rating: Rating) => Promise<void> }) {
+}: StepProps & {
+  serverDictation: boolean;
+  onFinish: (rating: Rating) => Promise<void>;
+}) {
   const [saving, setSaving] = useState(false);
   const [aloud, setAloud] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -2265,7 +2282,11 @@ function TwistResult({
 }
 
 /** The Coding track, as a problem's own until it's open. */
-const CODING_TRACK: OpenedTrack = { id: "coding", name: "Coding", icon: "code" };
+const CODING_TRACK: OpenedTrack = {
+  id: "coding",
+  name: "Coding",
+  icon: "code",
+};
 
 /** What the button that goes back to a problem's track says. */
 export function more(track: OpenedTrack): string {

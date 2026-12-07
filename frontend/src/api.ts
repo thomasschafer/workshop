@@ -408,6 +408,8 @@ export interface Exchange {
 export interface Turn {
   speaker: "user" | "coach";
   text: string;
+  /** The learner's code as it was when they sent this message, so the coach sees what changed. */
+  code?: string;
 }
 
 export interface Check {

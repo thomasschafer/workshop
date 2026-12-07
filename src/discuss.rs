@@ -30,6 +30,10 @@ pub enum Speaker {
 pub struct Turn {
     pub speaker: Speaker,
     pub text: String,
+    /// The learner's code as it was when they sent this message, so the coach can tell what
+    /// changed between messages rather than reading earlier replies against the code as it is now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
 }
 
 /// A coding problem's tutor's view of where the learner is.
@@ -110,13 +114,31 @@ pub fn tutor_prompt(context: &TutorContext, turns: &[Turn]) -> String {
     out
 }
 
+/// How many unchanged lines to show around each change to their code between messages.
+const CHANGE_CONTEXT_LINES: usize = 2;
+
+/// The conversation so far. The code given above it is as it is now, so where the learner changed
+/// their code between messages, what they changed comes just before the message they sent after
+/// it, and the coach doesn't take its earlier replies to be about code it never saw.
 fn conversation(turns: &[Turn]) -> String {
     let mut out = String::from("<conversation>\n");
+    let mut code_then: Option<&str> = None;
     for turn in turns {
         let who = match turn.speaker {
             Speaker::User => "Them",
             Speaker::Coach => "You",
         };
+        if let Some(code) = turn.code.as_deref() {
+            if let Some(before) = code_then.filter(|before| *before != code) {
+                out.push_str(&format!(
+                    "(They changed their code before their next message:)\n<code_change>\n{}</code_change>\n",
+                    similar::TextDiff::from_lines(before, code)
+                        .unified_diff()
+                        .context_radius(CHANGE_CONTEXT_LINES)
+                ));
+            }
+            code_then = Some(code);
+        }
         out.push_str(&format!("{who}: {}\n", turn.text.trim()));
     }
     out.push_str("</conversation>\n\nReply to their last message.");
@@ -201,10 +223,12 @@ mod tests {
                 Turn {
                     speaker: Speaker::User,
                     text: "why?".into(),
+                    code: None,
                 },
                 Turn {
                     speaker: Speaker::Coach,
                     text: "look at main".into(),
+                    code: None,
                 },
             ],
         );
@@ -234,6 +258,7 @@ mod tests {
             &[Turn {
                 speaker: Speaker::User,
                 text: "Is that enough?".into(),
+                code: None,
             }],
         );
         assert!(prompt.starts_with("<problem>\nCount the islands.\n</problem>"));
@@ -294,5 +319,47 @@ mod tests {
             "{prompt}"
         );
         assert!(!tutor_prompt(&context(None), &[]).contains("<project>"));
+    }
+
+    #[test]
+    fn shows_how_the_code_changed_between_messages() {
+        let turn = |speaker, text: &str, code: Option<&str>| Turn {
+            speaker,
+            text: text.to_owned(),
+            code: code.map(str::to_owned),
+        };
+        let conversation = conversation(&[
+            turn(
+                Speaker::User,
+                "why does it fail?",
+                Some("import Lazy\nmain = run\n"),
+            ),
+            turn(Speaker::Coach, "try Strict", None),
+            turn(
+                Speaker::User,
+                "still runs",
+                Some("import Strict\nmain = run\n"),
+            ),
+            turn(Speaker::Coach, "interesting", None),
+            turn(
+                Speaker::User,
+                "and now?",
+                Some("import Strict\nmain = run\n"),
+            ),
+        ]);
+        let change = "Them: why does it fail?\nYou: try Strict\n(They changed their code before their next message:)\n<code_change>\n";
+        assert!(conversation.contains(change), "{conversation}");
+        assert!(
+            conversation.contains(
+                "-import Lazy\n+import Strict\n main = run\n</code_change>\nThem: still runs\n"
+            ),
+            "{conversation}"
+        );
+        // Nothing changed before the last message, so nothing's shown for it.
+        assert_eq!(
+            conversation.matches("<code_change>").count(),
+            1,
+            "{conversation}"
+        );
     }
 }
