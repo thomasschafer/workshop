@@ -28,7 +28,25 @@ async fn oracle() -> anyhow::Result<()> {
             keys = format!(":lang {lang}<ret>{keys}");
         }
         // Loaded from a file, as a document is opened, so its text isn't an undoable change.
-        let (text, selection) = test::print(&LineFeedHandling::AsIs.apply(&input));
+        // Markup Helix can't read, such as a `#` before the selection's `#[`, is that case's error,
+        // rather than a panic that ends the cases after it.
+        let printed =
+            std::panic::catch_unwind(|| test::print(&LineFeedHandling::AsIs.apply(&input)));
+        let (text, selection) = match printed {
+            Ok(printed) => printed,
+            Err(panic) => {
+                let message = panic
+                    .downcast_ref::<String>()
+                    .cloned()
+                    .or_else(|| panic.downcast_ref::<&str>().map(|s| s.to_string()))
+                    .unwrap_or_default();
+                let result = json!({ "error": format!("bad markup: {message}"), "index": index });
+                use std::io::Write;
+                writeln!(sink, "{}", serde_json::to_string(&result)?)?;
+                sink.flush()?;
+                continue;
+            }
+        };
         let dir = tempfile::tempdir()?;
         let ext = match case["lang"].as_str() {
             Some("haskell") => "hs",

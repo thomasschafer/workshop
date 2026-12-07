@@ -3673,6 +3673,66 @@
         "primary": 0,
         "mode": "Normal"
       }
+    },
+    {
+      "name": "match brackets: after replacing an unclosed comment, which is injected into",
+      "input": "module Main (main) where\n\nimport Data.List (sort)\n\nmain :: IO ()\nmain = do\n  input <- getContents\n  print (sum (map fst xs))\n  putStr#[L|]#n $ g x\n",
+      "keys": "i{-<esc>hhvgegllc(y)<esc>hmm",
+      "lang": "haskell",
+      "expected": {
+        "text": "module Main (main) where\n\nimport Data.List (sort)\n\nmain :: IO ()\nmain = do\n  input <- getContents\n  print (sum (map fst xs))\n  putStr(y)",
+        "ranges": [[133, 134]],
+        "primary": 0,
+        "mode": "Normal"
+      }
+    },
+    {
+      "name": "auto-pairs: deleting a pair at the end of the text",
+      "input": "(#[)|]#",
+      "keys": "i<backspace><esc>",
+      "lang": "haskell",
+      "expected": {
+        "text": "",
+        "ranges": [[0, 0]],
+        "primary": 0,
+        "mode": "Normal"
+      }
+    },
+    {
+      "name": "paste: linewise after several selections on the last line",
+      "input": "a b#[\n|]#",
+      "keys": "d%s\\w<ret>p",
+      "lang": "haskell",
+      "expected": {
+        "text": "a b\n\n",
+        "ranges": [[3, 4], [4, 5]],
+        "primary": 0,
+        "mode": "Normal"
+      }
+    },
+    {
+      "name": "add newline below: for two selections on one line",
+      "input": "#[a|]# #(b|)#\n",
+      "keys": "]<space>",
+      "lang": "haskell",
+      "expected": {
+        "text": "a b\n\n\n",
+        "ranges": [[0, 1], [2, 3]],
+        "primary": 0,
+        "mode": "Normal"
+      }
+    },
+    {
+      "name": "surround add: selections next to each other",
+      "input": "#[a|]##(b|)#\n",
+      "keys": "ms\"",
+      "lang": "haskell",
+      "expected": {
+        "text": "\"a\"\"b\"\n",
+        "ranges": [[0, 3], [3, 6]],
+        "primary": 0,
+        "mode": "Normal"
+      }
     }
   ]
 }
