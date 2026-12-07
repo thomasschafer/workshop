@@ -226,6 +226,17 @@ const handlers = {
     const text = documents.get(uri);
     const from = offsetOf(text, range.start);
     const to = offsetOf(text, range.end);
+    // More ways to import a name than fit on a phone's screen at once, as a Haskell language
+    // server suggests for a name many modules export.
+    const many = appearances(text, "many").find((at) => at <= to && at + 4 >= from);
+    if (many !== undefined) {
+      const where = rangeOf(text, many, many + 4);
+      return Array.from({ length: 20 }, (_, i) => ({
+        title: `Import many from Module${i + 1}`,
+        kind: "quickfix",
+        edit: { changes: { [uri]: [{ range: where, newText: `Module${i + 1}.many` }] } },
+      }));
+    }
     const oops = appearances(text, "oops").find((at) => at <= to && at + 4 >= from);
     if (oops === undefined) return [];
     const where = rangeOf(text, oops, oops + 4);

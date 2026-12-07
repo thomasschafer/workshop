@@ -71,7 +71,7 @@ import { KeyboardField } from "./keyboardField";
 import type { KeyTrieNode, Mode } from "./keymap";
 import { type Key, keyChar, keyFromEvent, unparseKey } from "./keys";
 import { LANGUAGES, PLAIN_TEXT } from "./languages";
-import { pickerMatches } from "./picker";
+import { type Picker, pickerMatches } from "./picker";
 import { Selection } from "./selection";
 import { Doc, graphemes, nextGraphemeBoundary } from "./text";
 
@@ -1218,6 +1218,13 @@ class StatusPanel {
 
   private clearInfoSubscription: (() => void) | null = null;
 
+  /** The picker last shown, and its query and highlighted row then. */
+  private shownPicker: {
+    readonly picker: Picker;
+    readonly query: string;
+    readonly selected: number;
+  } | null = null;
+
   destroy(): void {
     this.clearInfoSubscription?.();
     this.clearInfoSubscription = null;
@@ -1229,15 +1236,29 @@ class StatusPanel {
     this.dom.style.marginBottom = `${this.helix.bottomInset}px`;
     this.clearInfoSubscription?.();
     this.clearInfoSubscription = null;
+    const scrollTop = this.extra.querySelector(".cm-helix-picker")?.scrollTop ?? 0;
+    const shown = this.shownPicker;
+    this.shownPicker = null;
     this.extra.replaceChildren();
     if (editor.picker) {
-      this.extra.append(
-        renderPicker(editor, (index) => {
-          if (editor.picker) editor.picker.selected = index;
-          run(this.helix, this.helix.handler.handle("ret" as Key));
-        }),
-      );
-      revealPickerSelection(this.extra);
+      const picker = editor.picker;
+      const box = renderPicker(editor, (index) => {
+        if (editor.picker) editor.picker.selected = index;
+        run(this.helix, this.helix.handler.handle("ret" as Key));
+      });
+      this.extra.append(box);
+      // Where a finger scrolled the list to stays put while the list and its highlighted row do.
+      if (
+        shown !== null &&
+        shown.picker === picker &&
+        shown.query === picker.query &&
+        shown.selected === picker.selected
+      ) {
+        box.scrollTop = scrollTop;
+      } else {
+        revealPickerSelection(box);
+      }
+      this.shownPicker = { picker, query: picker.query, selected: picker.selected };
     } else if (editor.autoinfo) {
       const { element, unsubscribe } = renderInfo(editor.autoinfo);
       this.clearInfoSubscription = unsubscribe;
@@ -1350,16 +1371,13 @@ function renderInfo(info: Info): { element: HTMLElement; unsubscribe: (() => voi
   return { element: box, unsubscribe: null };
 }
 
-const PICKER_ROWS = 12;
-
 /**
- * Scrolls the picker in `extra` so its highlighted row is in view, as with rows a finger can tap
- * not all of them fit.
+ * Scrolls the picker `box`, just shown, so its highlighted row is in view, as not all of the
+ * rows fit.
  */
-function revealPickerSelection(extra: HTMLElement): void {
-  const box = extra.querySelector<HTMLElement>(".cm-helix-picker");
-  const selected = extra.querySelector(".cm-helix-picker-selected");
-  if (box === null || selected === null) return;
+function revealPickerSelection(box: HTMLElement): void {
+  const selected = box.querySelector(".cm-helix-picker-selected");
+  if (selected === null) return;
   const below = selected.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom;
   if (below > 0) box.scrollTop += below;
 }
@@ -1377,20 +1395,17 @@ function renderPicker(editor: HelixEditor, pick: (index: number) => void): HTMLE
     span("cm-helix-info-title", `${picker.title} (${matches.length}/${picker.items.length})`),
     query,
   );
-  const start = Math.max(
-    0,
-    Math.min(picker.selected - Math.floor(PICKER_ROWS / 2), matches.length - PICKER_ROWS),
-  );
+  // Every match, for the box to scroll through, as a finger can't move the highlight.
   const list = document.createElement("div");
   list.className = "cm-helix-picker-list";
-  matches.slice(start, start + PICKER_ROWS).forEach((item, i) => {
+  matches.forEach((item, i) => {
     const row = document.createElement("div");
-    row.className = `cm-helix-picker-row${start + i === picker.selected ? " cm-helix-picker-selected" : ""}`;
+    row.className = `cm-helix-picker-row${i === picker.selected ? " cm-helix-picker-selected" : ""}`;
     row.append(
       span("cm-helix-picker-label", item.label),
       span("cm-helix-picker-detail", item.detail),
     );
-    onTap(row, () => pick(start + i));
+    onTap(row, () => pick(i));
     list.append(row);
   });
   box.append(list);

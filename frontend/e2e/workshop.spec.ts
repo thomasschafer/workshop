@@ -2199,6 +2199,23 @@ test("asks the language server from Helix's own prompt and lists, on Workshop's 
   await expect(keyboard.locator(".cm-helix-message")).toHaveText("Shout oops");
   await type("uu");
   await expect.poll(saved).toBe(original);
+
+  // A list longer than the screen scrolls, so a finger can reach the last of it.
+  await type("ggOmany");
+  await key("Escape").tap();
+  await expect.poll(saved).toBe(`many\n${original}`);
+  await key("Space").tap();
+  await type("a");
+  await expect(phone.locator(".cm-helix-picker")).toContainText("Code actions (20/20)");
+  await expect(rows).toHaveCount(20);
+  const last = rows.last();
+  await expect(last).not.toBeInViewport();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  await last.tap();
+  await expect.poll(saved).toBe(`Module20.many\n${original}`);
+  await type("uu");
+  await expect.poll(saved).toBe(original);
   await context.close();
 });
 
