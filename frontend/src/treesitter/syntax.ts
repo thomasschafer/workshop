@@ -894,13 +894,28 @@ export class SyntaxTree {
     const middleOld: Injection[] = [];
     const suffix: Injection[] = [];
 
+    // An injection an edit touched may no longer exist: an edit that replaces its matched node
+    // leaves an empty range, which can sit on the dirty range's edge. So the query covers such
+    // injections too, keeping them only if it finds them again.
+    let queryStart = dirtyRange.start;
+    let queryEnd = dirtyRange.end;
+    for (const inj of oldInjections) {
+      const touchedByEdit =
+        inj.matchedNodeRange.start >= inj.matchedNodeRange.end ||
+        this.layers.get(inj.layer)?.flags.modified === true;
+      if (touchedByEdit) {
+        queryStart = Math.min(queryStart, inj.matchedNodeRange.start);
+        queryEnd = Math.max(queryEnd, inj.matchedNodeRange.end);
+      }
+    }
+
     const clearedSuffixLayers = new Set<number>();
     for (const inj of oldInjections) {
-      if (inj.matchedNodeRange.end <= dirtyRange.start) {
+      if (inj.matchedNodeRange.end <= queryStart && inj.matchedNodeRange.start < queryStart) {
         prefix.push(inj);
         const child = this.layers.get(inj.layer);
         if (child) child.flags.touched = true;
-      } else if (inj.matchedNodeRange.start >= dirtyRange.end) {
+      } else if (inj.matchedNodeRange.start >= queryEnd && inj.matchedNodeRange.end > queryEnd) {
         suffix.push(inj);
         const child = this.layers.get(inj.layer);
         if (child) {
@@ -923,8 +938,8 @@ export class SyntaxTree {
       bundle,
       data.managedTree.raw.rootNode,
       source,
-      dirtyRange.start,
-      dirtyRange.end,
+      queryStart,
+      queryEnd,
     );
 
     const middleNew = this.buildInjectionsFromMatches(
