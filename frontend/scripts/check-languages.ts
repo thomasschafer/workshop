@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, devices, type Page } from "@playwright/test";
 import { serverToken, writeHome } from "../e2e/fixture.ts";
+import { pickPuzzle } from "./pick-puzzle.ts";
 
 const PORT = 7895;
 const ROOT = resolve(import.meta.dirname, "..", "..");
@@ -123,8 +124,7 @@ const SAMPLE_ANSWER = "9";
 
 async function check(page: Page, test: Case, log: (message: string) => void): Promise<void> {
   const status = page.locator(".status-line");
-  await page.getByRole("button", { name: "2017" }).click();
-  await page.locator(".day", { hasText: /^4$/ }).click();
+  await pickPuzzle(page, 2017, 4);
   await page.getByRole("button", { name: "Code", exact: true }).click();
   await page.locator(".cm-line").first().waitFor();
   // Opening the puzzle created the solution and the helpers, with their project files, after the

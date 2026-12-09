@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, devices, type Page } from "@playwright/test";
 import { serverToken, writeHome } from "../e2e/fixture.ts";
+import { pickPuzzle } from "./pick-puzzle.ts";
 
 const PORT = 7896;
 const ROOT = resolve(import.meta.dirname, "..", "..");
@@ -125,8 +126,7 @@ async function check(
 ): Promise<void> {
   const banner = page.locator(".banner");
   const open = async () => {
-    await page.getByRole("button", { name: "2017" }).click();
-    await page.locator(".day", { hasText: /^4$/ }).click();
+    await pickPuzzle(page, 2017, 4);
     await page.getByRole("button", { name: "Code", exact: true }).click();
     await page.locator(".cm-line").first().waitFor();
   };
