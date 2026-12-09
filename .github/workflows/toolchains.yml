@@ -42,49 +42,14 @@ jobs:
 
       # Workshop itself, built with Rust whatever the language being checked.
       - uses: dtolnay/rust-toolchain@686976e191b89faba57d3206551f0f330d8cb249 # stable
-        with:
-          components: ${{ matrix.language == 'rust' && 'rust-analyzer' || '' }}
 
       - name: Rust cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Haskell
-        if: matrix.language == 'haskell'
-        # The runner comes with ghcup.
-        run: |
-          ghcup install ghc recommended --set
-          ghcup install cabal recommended --set
-          ghcup install hls recommended --set
-          echo "$HOME/.ghcup/bin" >> "$GITHUB_PATH"
-
-      - name: Python
-        if: matrix.language == 'python'
-        uses: actions/setup-python@v7
+      # The checks install each language's programs from its profile with mise, as setup does.
+      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
         with:
-          python-version: "3.13"
-
-      - name: Pyright
-        if: matrix.language == 'python'
-        run: npm install --global pyright
-
-      - name: Deno
-        if: matrix.language == 'typescript'
-        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
-        with:
-          deno-version: v2.x
-
-      - name: Go
-        if: matrix.language == 'go'
-        uses: actions/setup-go@v7
-        with:
-          go-version: stable
-          cache: false
-
-      - name: gopls
-        if: matrix.language == 'go'
-        run: |
-          go install golang.org/x/tools/gopls@latest
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          install: false
 
       - name: Build
         run: |
@@ -97,10 +62,15 @@ jobs:
 
       - name: Language server and running
         working-directory: frontend
+        env:
+          # mise downloads many programs from GitHub, which limits anonymous requests.
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/check-languages.ts "${{ matrix.language }}"
 
       - name: Packages
         working-directory: frontend
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/check-packages.ts "${{ matrix.language }}"
 
       - name: Screenshots of what failed

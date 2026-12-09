@@ -1,20 +1,16 @@
 // Checks each language against its real toolchain, through the app: opening a puzzle creates the
 // solution and the helpers, the language server reports an error and then sees it fixed with the
-// helpers in use, and the solution runs on the sample. Needs each language's programs installed, so it
-// isn't part of CI.
+// helpers in use, and the solution runs on the sample. The language's programs are installed with
+// mise from its profile's toolchain, as setup installs them, so it needs mise and the network and
+// runs weekly in the Toolchains workflow rather than on every push.
 //
 // Run with `mise run check-languages`, after building the server and frontend. Name languages to
 // check only those: `mise run check-languages -- go rust`.
-import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, devices, type Page } from "@playwright/test";
-import { serverToken, writeHome } from "../e2e/fixture.ts";
-import { pickPuzzle } from "./pick-puzzle.ts";
+import type { Page } from "@playwright/test";
+import { openPuzzle } from "./open-puzzle.ts";
+import { runToolchainCheck } from "./toolchain-check.ts";
 
 const PORT = 7895;
-const ROOT = resolve(import.meta.dirname, "..", "..");
 
 interface Case {
   language: string;
@@ -124,7 +120,7 @@ const SAMPLE_ANSWER = "9";
 
 async function check(page: Page, test: Case, log: (message: string) => void): Promise<void> {
   const status = page.locator(".status-line");
-  await pickPuzzle(page, 2017, 4);
+  await openPuzzle(page, 2017, 4);
   await page.getByRole("button", { name: "Code", exact: true }).click();
   await page.locator(".cm-line").first().waitFor();
   // Opening the puzzle created the solution and the helpers, with their project files, after the
@@ -156,54 +152,14 @@ async function check(page: Page, test: Case, log: (message: string) => void): Pr
 }
 
 async function run(test: Case): Promise<void> {
-  const home = join(tmpdir(), `workshop-check-languages-${test.language}`);
-  writeHome({
-    home,
+  await runToolchainCheck({
+    name: "check-languages",
+    language: test.language,
     port: PORT,
-    year: 2017,
-    day: 4,
     puzzle: PUZZLE,
     input: "1\n",
-    stars: {},
-    model: "fake",
+    check: (page, _home, log) => check(page, test, log),
   });
-  // The fixture's own Python profile uses stand-ins; this uses the built-in profiles.
-  const config = join(home, "config", "config.toml");
-  const text = readFileSync(config, "utf8");
-  writeFileSync(
-    config,
-    text
-      .slice(0, text.indexOf("[languages.python]"))
-      .replace('language = "python"', `language = "${test.language}"`),
-  );
-
-  // Before the server starts, so a browser that won't launch doesn't leave it running.
-  const executablePath = process.env.PLAYWRIGHT_CHROMIUM;
-  const browser = await chromium.launch(executablePath ? { executablePath } : {});
-  const server = spawn(join(ROOT, "target", "debug", "workshop"), ["serve"], {
-    env: { ...process.env, WORKSHOP_HOME: home, RUST_LOG: "workshop=warn" },
-    stdio: ["ignore", "ignore", "inherit"],
-  });
-  const started = Date.now();
-  const log = (message: string) =>
-    console.log(`${test.language} ${((Date.now() - started) / 1000).toFixed(1)}s: ${message}`);
-  try {
-    const token = await serverToken(home, PORT);
-    const page = await browser.newPage({ ...devices["Pixel 7"] });
-    await page.goto(`http://127.0.0.1:${PORT}/advent-of-code?token=${token}`);
-    try {
-      await check(page, test, log);
-    } catch (err) {
-      const screenshot = join(home, "failure.png");
-      await page.screenshot({ path: screenshot });
-      throw new Error(`${test.language} failed; the page at that point is in ${screenshot}.`, {
-        cause: err,
-      });
-    }
-  } finally {
-    await browser.close();
-    server.kill("SIGTERM");
-  }
 }
 
 const chosen = process.argv.slice(2);
