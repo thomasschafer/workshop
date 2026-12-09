@@ -46,6 +46,7 @@ export interface HelixConfigJson {
     select?: "block" | "bar" | "underline" | "hidden";
   };
   "indent-guides"?: { render?: boolean; "skip-levels"?: number };
+  "keep-indent-on-escape"?: boolean;
   keys?: unknown;
 }
 

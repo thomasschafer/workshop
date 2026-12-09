@@ -279,6 +279,10 @@ pub struct HelixConfig {
     pub cursor_shape: Option<CursorShapes>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indent_guides: Option<IndentGuidesConfig>,
+    /// Workshop's own, as Helix has no such option: whether leaving insert mode keeps the
+    /// indentation of a new line left blank, which Helix removes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_indent_on_escape: Option<bool>,
     /// Keymaps by mode, in Helix's format, which the app reads and checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keys: Option<serde_json::Value>,
@@ -750,6 +754,7 @@ mod tests {
             color-modes = true
             smart-tab = { enable = false, supersede-menu = true }
             indent-guides = { render = false, skip-levels = 1 }
+            keep-indent-on-escape = true
 
             [editor.helix.keys.normal]
             X = "extend_line_above"
@@ -777,6 +782,7 @@ mod tests {
                 skip_levels: Some(1),
             })
         );
+        assert_eq!(helix.keep_indent_on_escape, Some(true));
         let keys = helix.keys.as_ref().unwrap();
         assert_eq!(keys["normal"]["X"], "extend_line_above");
         assert_eq!(keys["normal"]["space"]["p"], "paste_after");

@@ -73,6 +73,9 @@ format_automatically = true
 # search.wrap-around = true
 # cursor-shape = { normal = "block", insert = "block", select = "block" }
 # indent-guides = { render = false, skip-levels = 0 }
+# Workshop's own, which Helix doesn't have: keep the indentation of a new line left blank when
+# leaving insert mode, which Helix removes.
+# keep-indent-on-escape = false
 #
 # [editor.helix.keys.normal]
 # X = "extend_line_above"
