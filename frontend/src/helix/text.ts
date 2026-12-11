@@ -118,6 +118,9 @@ export function isGraphemeBoundary(doc: Doc, pos: number): boolean {
 }
 
 export function ensureGraphemeBoundaryNext(doc: Doc, pos: number): number {
+  // As in Helix, a position one past the end moves back to the end. Deleting an auto-pair at the
+  // end of the text leaves a range ending there, as it does in Helix.
+  if (pos === doc.length + 1) return doc.length;
   return isGraphemeBoundary(doc, pos) ? pos : nextGraphemeBoundary(doc, pos);
 }
 

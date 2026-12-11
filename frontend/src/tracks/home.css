@@ -175,6 +175,31 @@
   font-size: 14px;
 }
 
+.home-notice {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 14px;
+}
+
+.home-notice p {
+  margin: 0;
+}
+
+.home-notice-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.home-notice-actions .pill {
+  min-height: 40px;
+}
+
 .home-problems ul {
   margin: 0;
   padding-left: 1.2em;

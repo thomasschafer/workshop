@@ -110,6 +110,11 @@ impl Paths {
         self.data_dir.join("state.json")
     }
 
+    /// Questions saved to ask a coach again, shared by every device.
+    pub fn saved_questions_file(&self) -> PathBuf {
+        self.data_dir.join("saved-questions.json")
+    }
+
     pub fn day_meta_dir(&self) -> PathBuf {
         self.data_dir.join("days")
     }

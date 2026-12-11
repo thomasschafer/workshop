@@ -10,6 +10,7 @@ import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { chromium, devices, type Page } from "@playwright/test";
 import { serverToken, writeHome } from "../e2e/fixture.ts";
+import { openPuzzle } from "./open-puzzle.ts";
 
 const PORT = 7897;
 const ROOT = resolve(import.meta.dirname, "..", "..");
@@ -116,10 +117,7 @@ async function check(test: Case, recording: string, token: string): Promise<void
     await context.grantPermissions(["microphone"]);
     const page = await context.newPage();
     await page.goto(`http://127.0.0.1:${PORT}/advent-of-code?token=${token}`);
-    if (await page.locator(".picker").isVisible()) {
-      await page.getByRole("button", { name: "2017" }).click();
-      await page.locator(".day", { hasText: /^4$/ }).click();
-    }
+    await openPuzzle(page, 2017, 4);
     await page.getByRole("button", { name: "Code", exact: true }).click();
     await page.locator(".cm-line").first().waitFor();
 

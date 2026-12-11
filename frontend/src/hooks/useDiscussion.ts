@@ -33,5 +33,7 @@ export function useDiscussion(puzzle: Puzzle | null, model: string, context: () 
       );
     },
     "Open a puzzle before discussing it.",
+    undefined,
+    () => context().code,
   );
 }

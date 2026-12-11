@@ -135,7 +135,11 @@ fn reviewer(answer: &'static str, verdicts: Vec<String>) -> impl Fn(&str, usize)
     }
 }
 
-async fn run_with<W, R>(dir: &Path, fake: &Fake<W, R>, limits: Limits) -> (Report, Vec<String>)
+async fn run_with<W, R>(
+    dir: &Path,
+    fake: &Fake<W, R>,
+    limits: Limits,
+) -> (Report, Vec<AskedQuestion>)
 where
     W: Fn(&Path, &str, usize) -> String + Sync,
     R: Fn(&str, usize) -> String + Sync,
@@ -148,6 +152,7 @@ where
         fake,
         &NoPrograms,
         &Brief {
+            notes: Some("Short items only for now.".to_owned()),
             lesson_requests: Vec::new(),
             skill_coverage: Vec::new(),
             weakest: vec![super::WeakSkill {
@@ -171,7 +176,7 @@ where
             levels: vec![("dice.sums".to_owned(), 4)],
         },
         limits,
-        &|question: &str| asked.lock().unwrap().push(question.to_owned()),
+        &|question: &AskedQuestion| asked.lock().unwrap().push(question.clone()),
     )
     .await
     .unwrap();
@@ -206,7 +211,7 @@ async fn accepts_items_both_models_agree_on() {
     assert_eq!(report.accepted[0].files["items/doubles.md"], doubles("1/6"));
     assert_eq!(report.accepted[0].skills, ["dice.sums"]);
     // The question went out as soon as it was asked.
-    assert_eq!(asked, ["Would you like harder sums?"]);
+    assert_eq!(asked, [AskedQuestion::plain("Would you like harder sums?")]);
     assert_eq!(report.questions, asked);
     // Solved blind: the reviewer never saw the answer first.
     let reviews = fake.reviews.lock().unwrap();
@@ -215,6 +220,16 @@ async fn accepts_items_both_models_agree_on() {
     assert!(reviews[1].contains("Six of the 36"));
     // The writer was told what to write about, and the cap.
     let writes = fake.writes.lock().unwrap();
+    let notes_at = writes[0]
+        .find("Short items only for now.")
+        .expect("standing notes reach the writer");
+    let weakest_at = writes[0]
+        .find("The learner's weakest skills")
+        .expect("weakest skills in prompt");
+    assert!(
+        notes_at < weakest_at,
+        "notes appear near the start of the brief"
+    );
     assert!(writes[0].contains("- dice.sums: covered 0.50, recall 0.20\n"));
     assert!(writes[0].contains("- concept-gap: 3"));
     assert!(writes[0].contains("Answered 1/12"));
@@ -872,4 +887,47 @@ async fn linking_existing_items_puts_back_other_changes() {
     let copy_faces = std::fs::read_to_string(dir.path().join("work/pack/items/faces.md")).unwrap();
     assert!(copy_faces.contains("Six."));
     assert!(!copy_faces.contains("lesson ="));
+}
+
+#[tokio::test]
+async fn parses_questions_with_and_without_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let fake = Fake::new(
+        |_: &Path, prompt: &str, _| {
+            assert!(prompt.contains("\"choices\""));
+            assert!(prompt.contains("answer with a tap"));
+            serde_json::json!({
+                "items": [],
+                "questions": [
+                    "Anything else you'd like?",
+                    { "text": "Which topic next?", "choices": ["Trees", "Graphs", "Trees", " "] },
+                    { "text": "Too many choices?", "choices": ["A", "B", "C", "D", "E"] },
+                    { "text": "Just one choice?", "choices": ["Only"] },
+                    "   "
+                ]
+            })
+            .to_string()
+        },
+        reviewer("6", vec![agrees()]),
+    );
+    let (report, asked) = run_with(dir.path(), &fake, LIMITS).await;
+    let expected = vec![
+        AskedQuestion::plain("Anything else you'd like?"),
+        AskedQuestion {
+            text: "Which topic next?".to_owned(),
+            choices: vec!["Trees".to_owned(), "Graphs".to_owned()],
+        },
+        AskedQuestion {
+            text: "Too many choices?".to_owned(),
+            choices: vec![
+                "A".to_owned(),
+                "B".to_owned(),
+                "C".to_owned(),
+                "D".to_owned(),
+            ],
+        },
+        AskedQuestion::plain("Just one choice?"),
+    ];
+    assert_eq!(asked, expected);
+    assert_eq!(report.questions, expected);
 }

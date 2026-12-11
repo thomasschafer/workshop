@@ -1,8 +1,11 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { type BrowserContext, devices, expect, type Page, test } from "@playwright/test";
-import { CODEBASE_HOME, CODEBASE_PORT } from "./fixture";
+import { type BrowserContext, devices, expect, type Page } from "@playwright/test";
+import { CODEBASE_HOME, CODEBASE_PORT, createCodebaseHome } from "./fixture";
+import { testWith } from "./server";
 import { holdToTalk, installSimulatedSpeech } from "./speech";
+
+const test = testWith({ home: CODEBASE_HOME, port: CODEBASE_PORT, create: createCodebaseHome });
 
 // One learner on one phone, working in the sample pack's codebases: fixing a bug a file at a
 // time, refactoring then extending a project in parts, and reviewing a change. The model and

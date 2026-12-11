@@ -32,6 +32,18 @@ daily_lessons = 1       # the most lessons offered in practice in a day
 weekly_minutes = 90     # the week's target
 desired_retention = 0.9 # how likely you should be to remember an item when it comes back
 
+[author]
+writer = { provider = "claude", model = "opus" }
+# reviewer = { provider = "codex", model = "sol" }   # another logged-in provider unless set
+max_items = 5           # the most new items (or lesson bundles) a run writes
+discussion_rounds = 2   # rounds when writer and reviewer disagree
+fix_rounds = 2          # rounds to fix items whose checks fail
+timeout_minutes = 20    # per model turn
+scheduled = true        # run by itself while `workshop serve` is running (see docs/author.md)
+every = "1d"            # how often to check each pack of your own
+after = "02:00"         # time of day to wait for, on this computer's clock
+pace_weeks = 2          # weeks' worth of untried items to keep (at least 5); 0 turns pacing off
+
 [[snippets]]
 name = "parse ints"
 body = "map read . lines"

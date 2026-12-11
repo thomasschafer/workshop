@@ -1,19 +1,18 @@
 // Checks packages and helpers against the real toolchains: a solution imports the shared helpers
 // and a module that isn't installed, the language server reports the missing one, Workshop finds
-// its package online and installs it, the error clears and the solution runs. Needs the network
-// and each language's programs, so it isn't part of CI. Name languages to check only those:
-// `mise run check-packages -- rust go`.
+// its package online and installs it, the error clears and the solution runs. Like
+// check-languages, it installs the language's programs with mise from its profile's toolchain,
+// so it needs mise and the network and runs weekly rather than on every push. Name languages to
+// check only those: `mise run check-packages -- rust go`.
 //
 // Run with `mise run check-packages`, after building the server and frontend.
-import { spawn } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { chromium, devices, type Page } from "@playwright/test";
-import { serverToken, writeHome } from "../e2e/fixture.ts";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
+import type { Page } from "@playwright/test";
+import { openPuzzle } from "./open-puzzle.ts";
+import { runToolchainCheck } from "./toolchain-check.ts";
 
 const PORT = 7896;
-const ROOT = resolve(import.meta.dirname, "..", "..");
 
 interface Case {
   language: "python" | "haskell" | "rust" | "go" | "typescript";
@@ -125,8 +124,7 @@ async function check(
 ): Promise<void> {
   const banner = page.locator(".banner");
   const open = async () => {
-    await page.getByRole("button", { name: "2017" }).click();
-    await page.locator(".day", { hasText: /^4$/ }).click();
+    await openPuzzle(page, 2017, 4);
     await page.getByRole("button", { name: "Code", exact: true }).click();
     await page.locator(".cm-line").first().waitFor();
   };
@@ -156,55 +154,14 @@ async function check(
 }
 
 async function run(test: Case): Promise<void> {
-  const home = join(tmpdir(), `workshop-check-packages-${test.language}`);
-  writeHome({
-    home,
+  await runToolchainCheck({
+    name: "check-packages",
+    language: test.language,
     port: PORT,
-    year: 2017,
-    day: 4,
     puzzle: PUZZLE,
     input: "a\n",
-    stars: {},
-    model: "fake",
+    check: (page, home, log) => check(page, test, join(home, "solutions", test.file), log),
   });
-  // The fixture's Python profile installs with a stand-in for pip; this uses the real one.
-  const config = join(home, "config", "config.toml");
-  const text = readFileSync(config, "utf8");
-  writeFileSync(
-    config,
-    text
-      .slice(0, text.indexOf("[languages.python]"))
-      .replace('language = "python"', `language = "${test.language}"`),
-  );
-  const solution = join(home, "solutions", test.file);
-
-  // Before the server starts, so a browser that won't launch doesn't leave it running.
-  const executablePath = process.env.PLAYWRIGHT_CHROMIUM;
-  const browser = await chromium.launch(executablePath ? { executablePath } : {});
-  const server = spawn(join(ROOT, "target", "debug", "workshop"), ["serve"], {
-    env: { ...process.env, WORKSHOP_HOME: home, RUST_LOG: "workshop=warn" },
-    stdio: ["ignore", "ignore", "inherit"],
-  });
-  const started = Date.now();
-  const log = (message: string) =>
-    console.log(`${test.language} ${((Date.now() - started) / 1000).toFixed(1)}s: ${message}`);
-  try {
-    const token = await serverToken(home, PORT);
-    const page = await browser.newPage({ ...devices["Pixel 7"] });
-    await page.goto(`http://127.0.0.1:${PORT}/advent-of-code?token=${token}`);
-    try {
-      await check(page, test, solution, log);
-    } catch (err) {
-      const screenshot = join(home, "failure.png");
-      await page.screenshot({ path: screenshot });
-      throw new Error(`${test.language} failed; the page at that point is in ${screenshot}.`, {
-        cause: err,
-      });
-    }
-  } finally {
-    await browser.close();
-    server.kill("SIGTERM");
-  }
 }
 
 const chosen = process.argv.slice(2);

@@ -10,14 +10,17 @@ import {
   expect,
   type Locator,
   type Page,
-  test,
 } from "@playwright/test";
+import { todaysPuzzle } from "../src/calendar";
 import { GLIDE_MS } from "../src/helix/glide";
 import { charFor, DOUBLE_TAP_MS, LAYOUT } from "../src/keyboard";
 import { TYPING_PHRASES } from "../src/typingBench";
-import { FAKE_LSP_FAILS, HOME, PORT } from "./fixture";
-import { setOffline } from "./offline";
+import { createHome, FAKE_LSP_FAILS, HOME, PORT } from "./fixture";
+import { keptOnDevice, Link, setOffline } from "./network";
+import { testWith } from "./server";
 import { installSimulatedSpeech } from "./speech";
+
+const test = testWith({ home: HOME, port: PORT, create: createHome });
 
 // The tests share one page and run in order, like one session with the app.
 test.describe.configure({ mode: "serial" });
@@ -420,6 +423,64 @@ test("keeps everything across a reload", async () => {
   await expect(editor()).toContainText("return len(data.splitlines())");
 });
 
+test("saves questions to start a conversation with, on the server so every device has them", async () => {
+  await page.getByRole("button", { name: "Discuss", exact: true }).click();
+  const input = page.getByPlaceholder("Or type a question");
+  const save = page.getByRole("button", { name: "Save question" });
+  const open = page.getByRole("button", { name: /^Saved questions/ });
+  const sheet = page.getByRole("dialog", { name: "Saved questions" });
+  const question = "How can I tidy my code? I like short functions.";
+  const pick = sheet.getByRole("button", { name: question, exact: true });
+  await expect(save).toHaveCount(0);
+  await expect(open).toHaveCount(0);
+
+  await input.fill(`  ${question}  `);
+  await save.click();
+  await expect(open).toHaveText("Saved questions (1)");
+  // It's saved once, so there's nothing more to save while it's what's typed.
+  await expect(save).toHaveCount(0);
+  const stored = join(HOME, "data", "saved-questions.json");
+  await expect.poll(() => JSON.parse(readFileSync(stored, "utf8"))).toEqual([question]);
+
+  // Picked into an empty field, it's the question; picked after something typed, it's added on.
+  await input.fill("");
+  await open.click();
+  await pick.click();
+  await expect(input).toHaveValue(question);
+  await expect(sheet).toHaveCount(0);
+  await input.fill("This is for part one.");
+  await open.click();
+  await pick.click();
+  await expect(input).toHaveValue(`This is for part one.\n\n${question}`);
+
+  // Escape closes the sheet, leaving the conversation open beneath it.
+  await open.click();
+  await page.keyboard.press("Escape");
+  await expect(sheet).toHaveCount(0);
+  await expect(input).toBeVisible();
+
+  // They're for starting a conversation, so they're gone once it's started.
+  await input.press("Enter");
+  await expect(page.locator(".turn.user").last()).toHaveText(
+    `This is for part one.\n\n${question}`,
+  );
+  await expect(page.locator(".turn.coach").last()).toContainText("after 1 question(s)");
+  await input.fill("Another question to save");
+  await expect(open).toHaveCount(0);
+  await expect(save).toHaveCount(0);
+  await input.fill("");
+  await page.getByRole("button", { name: "Clear" }).click();
+  await expect(page.locator(".turn")).toHaveCount(0);
+
+  // They're kept across a reload, and can be forgotten.
+  await page.reload();
+  await open.click();
+  await sheet.getByRole("button", { name: `Forget "${question}"` }).click();
+  await expect(open).toHaveCount(0);
+  await expect(sheet).toHaveCount(0);
+  await expect.poll(() => JSON.parse(readFileSync(stored, "utf8"))).toEqual([]);
+});
+
 test("shows the coach the notes, and gets its reply however the connection goes", async () => {
   await page.getByRole("button", { name: "Notes", exact: true }).click();
   await page.locator(".notes textarea").fill("try a hash set");
@@ -635,6 +696,8 @@ test("finds an example the puzzle writes inline, rather than in a code block", a
   await page.getByRole("button", { name: "Problem", exact: true }).click();
   await expect(page.locator(".sample-summary")).toContainText("Part 1 sample: 3 lines · expects 1");
   await page.locator(".puzzle-button").click();
+  // During the event, the picker opens on its year rather than the open puzzle's.
+  await page.getByRole("button", { name: "2017", exact: true }).click();
   await page.locator(".day", { hasText: /^4$/ }).click();
   await expect(page.locator(".puzzle-button")).toContainText("day 4");
 });
@@ -1409,6 +1472,14 @@ async function openOnPhone(
     (choice) => localStorage.setItem("workshop:keybindings", choice),
     keybindings,
   );
+  // During the event, today's puzzle would be offered on a card, taking room from the code.
+  const today = todaysPuzzle();
+  if (today) {
+    await phone.addInitScript(
+      (offered) => localStorage.setItem("workshop:puzzle-offered", offered),
+      `${today.year}-${today.day}`,
+    );
+  }
   const token = readFileSync(join(HOME, "config", "token"), "utf8").trim();
   await phone.goto(`/advent-of-code?token=${token}`);
   const picker = phone.locator(".picker");
@@ -2126,6 +2197,23 @@ test("asks the language server from Helix's own prompt and lists, on Workshop's 
   await rows.nth(1).tap();
   await expect.poll(saved).toBe(`OOPS\n${original}`);
   await expect(keyboard.locator(".cm-helix-message")).toHaveText("Shout oops");
+  await type("uu");
+  await expect.poll(saved).toBe(original);
+
+  // A list longer than the screen scrolls, so a finger can reach the last of it.
+  await type("ggOmany");
+  await key("Escape").tap();
+  await expect.poll(saved).toBe(`many\n${original}`);
+  await key("Space").tap();
+  await type("a");
+  await expect(phone.locator(".cm-helix-picker")).toContainText("Code actions (20/20)");
+  await expect(rows).toHaveCount(20);
+  const last = rows.last();
+  await expect(last).not.toBeInViewport();
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport();
+  await last.tap();
+  await expect.poll(saved).toBe(`Module20.many\n${original}`);
   await type("uu");
   await expect.poll(saved).toBe(original);
   await context.close();
@@ -3010,19 +3098,14 @@ test("opens a cached Advent of Code puzzle offline, edits notes, shows On-device
   browser,
 }) => {
   const token = readFileSync(join(HOME, "config", "token"), "utf8").trim();
+  const link = await Link.open(PORT);
   const context = await browser.newContext({
     ...devices["Pixel 7"],
-    baseURL: `http://127.0.0.1:${PORT}`,
+    baseURL: link.url,
   });
   const phone = await context.newPage();
   await phone.goto(`/advent-of-code?token=${token}`);
-  await phone.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
-  await phone.reload();
-  await expect
-    .poll(() => phone.evaluate(() => navigator.serviceWorker.controller !== null))
-    .toBe(true);
+  await keptOnDevice(phone);
 
   // Open Day 4 online so its problem, input, code and notes are cached in IndexedDB.
   if (!(await phone.locator(".picker").isVisible())) {
@@ -3048,7 +3131,7 @@ test("opens a cached Advent of Code puzzle offline, edits notes, shows On-device
 
   // Go offline, reload, open Day 4 from the picker offline, and verify cached problem, input,
   // and offline notes editing.
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   await phone.reload();
   if (!(await phone.locator(".picker").isVisible())) {
     await phone
@@ -3077,7 +3160,7 @@ test("opens a cached Advent of Code puzzle offline, edits notes, shows On-device
   );
   await expect(phone.locator(".card.error")).toHaveCount(0);
 
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   const notesFile = join(HOME, "data", "notes", "2017", "day04.md");
   await expect
     .poll(
@@ -3092,26 +3175,21 @@ test("opens a cached Advent of Code puzzle offline, edits notes, shows On-device
     )
     .toContain("offline note check");
   await context.close();
+  await link.close();
 });
 
 test("cold-starts offline and on a stalled link from / and opens cached AoC puzzles", async ({
   browser,
-  browserName,
 }) => {
   const token = readFileSync(join(HOME, "config", "token"), "utf8").trim();
+  const link = await Link.open(PORT);
   const context = await browser.newContext({
     ...devices["Pixel 7"],
-    baseURL: `http://127.0.0.1:${PORT}`,
+    baseURL: link.url,
   });
   const warm = await context.newPage();
   await warm.goto(`/?token=${token}`);
-  await warm.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
-  await warm.reload();
-  await expect
-    .poll(() => warm.evaluate(() => navigator.serviceWorker.controller !== null))
-    .toBe(true);
+  await keptOnDevice(warm);
   // Wait for home to load so its snapshot is cached too.
   await expect(warm.locator(".home")).toBeVisible();
 
@@ -3135,7 +3213,7 @@ test("cold-starts offline and on a stalled link from / and opens cached AoC puzz
   await warm.close();
 
   // 1. Cold-start a brand-new tab at `/` while completely offline.
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   const coldOffline = await context.newPage();
   await coldOffline.goto("/");
   await expect(coldOffline.locator(".home")).toBeVisible({ timeout: 5_000 });
@@ -3160,37 +3238,28 @@ test("cold-starts offline and on a stalled link from / and opens cached AoC puzz
 
   // 2. Cold-start on a stalled/blackholed link (simulating VPN up with no internet):
   // navigator.onLine stays true, but API requests never answer.
-  // Playwright only intercepts requests from SW-controlled pages in Chromium.
-  if (browserName === "chromium") {
-    await setOffline(context, false);
-    const stalled = await context.newPage();
-    // Remove SW-cached bootstrap so we also verify the localStorage fallback timeout.
-    await stalled.goto("/");
-    await stalled.evaluate(async () => {
-      const cache = await caches.open("workshop-app");
-      await cache.delete("/api/bootstrap");
-    });
-    await stalled.close();
+  await setOffline(context, link, false);
+  const stalled = await context.newPage();
+  // Remove SW-cached bootstrap so we also verify the localStorage fallback timeout.
+  await stalled.goto("/");
+  await stalled.evaluate(async () => {
+    const cache = await caches.open("workshop-app");
+    await cache.delete("/api/bootstrap");
+  });
+  await stalled.close();
 
-    const pendingRoutes: Array<() => void> = [];
-    await context.route("**/api/**", () => {
-      return new Promise<void>((resolve) => {
-        pendingRoutes.push(resolve);
-      });
-    });
-    const blackhole = await context.newPage();
-    await blackhole.goto("/advent-of-code");
-    await expect(blackhole.locator(".pane.problem")).toContainText("Day 4: Counting Lines", {
-      timeout: 8_000,
-    });
-    await expect(blackhole.locator(".banner.offline")).toContainText(
-      "Offline · changes saved on this device",
-    );
-    await expect(blackhole.locator(".card.error")).toHaveCount(0);
-    await context.unrouteAll({ behavior: "ignoreErrors" });
-    for (const done of pendingRoutes) done();
-  }
+  link.stall();
+  const blackhole = await context.newPage();
+  await blackhole.goto("/advent-of-code");
+  await expect(blackhole.locator(".pane.problem")).toContainText("Day 4: Counting Lines", {
+    timeout: 8_000,
+  });
+  await expect(blackhole.locator(".banner.offline")).toContainText(
+    "Offline · changes saved on this device",
+  );
+  await expect(blackhole.locator(".card.error")).toHaveCount(0);
   await context.close();
+  await link.close();
 });
 
 test("cancels a coach's reply from the card or in Discuss, returning the question to the input", async ({

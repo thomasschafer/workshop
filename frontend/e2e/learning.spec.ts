@@ -1,21 +1,19 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import {
-  type BrowserContext,
-  devices,
-  expect,
-  type Page,
-  type Request,
-  test,
-} from "@playwright/test";
-import { LEARNING_HOME, LEARNING_PORT } from "./fixture";
-import { setOffline } from "./offline";
+import { type BrowserContext, devices, expect, type Page, type Request } from "@playwright/test";
+import { createLearningHome, LEARNING_HOME, LEARNING_PORT } from "./fixture";
+import { movableClock, startFromDeck } from "./learner";
+import { keptOnDevice, Link, setOffline } from "./network";
+import { testWith } from "./server";
 import { holdToTalk, installSimulatedSpeech } from "./speech";
+
+const test = testWith({ home: LEARNING_HOME, port: LEARNING_PORT, create: createLearningHome });
 
 // The tests share one phone and run in order, like one learner using the app, from a server
 // that starts with nothing done and the sample pack.
 test.describe.configure({ mode: "serial" });
 
+let link: Link;
 let context: BrowserContext;
 let phone: Page;
 /** The probability question retired offline, to bring back later. */
@@ -40,7 +38,8 @@ interface Deck {
 
 /** The deck as the server has it now, which is what it's learnt from the attempts it's been sent. */
 async function serverDeck(): Promise<Deck> {
-  const response = await phone.request.get("/api/learning/deck");
+  // Asked directly, as the phone may be offline.
+  const response = await phone.request.get(`http://127.0.0.1:${LEARNING_PORT}/api/learning/deck`);
   expect(response.ok()).toBe(true);
   return (await response.json()) as Deck;
 }
@@ -118,17 +117,20 @@ async function answer(text: string, on: Page = phone): Promise<void> {
 }
 
 test.beforeAll(async ({ browser }) => {
+  link = await Link.open(LEARNING_PORT);
   context = await browser.newContext({
     ...devices["Pixel 7"],
-    baseURL: `http://127.0.0.1:${LEARNING_PORT}`,
+    baseURL: link.url,
   });
   phone = await context.newPage();
   await phone.addInitScript(installSimulatedSpeech, 20);
   await phone.goto(`/?token=${token()}`);
+  await keptOnDevice(phone);
 });
 
 test.afterAll(async () => {
   await context?.close();
+  await link?.close();
 });
 
 test("shows the pack's tracks at home, and continues with something new", async () => {
@@ -556,23 +558,12 @@ test("works through a design session in stages, asking the coach and answering i
 });
 
 /** Waits until the app's kept on the phone by its service worker, which is in charge of the page. */
-async function keptOnThePhone(): Promise<void> {
-  await phone.evaluate(async () => {
-    await navigator.serviceWorker.ready;
-  });
-  if (await phone.evaluate(() => navigator.serviceWorker.controller !== null)) return;
-  await phone.reload();
-  await expect
-    .poll(() => phone.evaluate(() => navigator.serviceWorker.controller !== null))
-    .toBe(true);
-}
-
 test("practises offline on a phone, keeping answers across a reload, and syncs them later", async () => {
-  await keptOnThePhone();
+  await keptOnDevice(phone);
   await goHome();
   await expect(phone.locator(".track")).toHaveCount(7);
 
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   // Opened afresh with no connection at all, the app still starts, from what the phone kept.
   await phone.goto("/practice/probability");
   await expect(phone.getByRole("heading", { name: "Probability" })).toBeVisible();
@@ -608,7 +599,7 @@ test("practises offline on a phone, keeping answers across a reload, and syncs t
   expect((await shown()).key).not.toBe(second.key);
   expect(await scheduled("probability")).toBe(0);
 
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   await expect(phone.locator(".learn-sync")).toHaveText("Saved");
   expect(await scheduled("probability")).toBe(2);
   expect((await serverDeck()).retirements[question.key]?.state).toBe("retired");
@@ -616,7 +607,7 @@ test("practises offline on a phone, keeping answers across a reload, and syncs t
 });
 
 test("offers to reload once a new release takes over, and reloads by itself at home on coming back", async () => {
-  await keptOnThePhone();
+  await keptOnDevice(phone);
   await phone.goto("/");
   await expect(phone.locator(".track").first()).toBeVisible();
   const card = phone.getByRole("status").filter({ hasText: "Workshop has been updated" });
@@ -813,7 +804,7 @@ test("marks a card answered in the learner's own words", async () => {
 });
 
 test("explains a card aloud, marked for what's right and how clearly it's put", async () => {
-  await keptOnThePhone();
+  await keptOnDevice(phone);
   await phone.goto("/practice/review");
   await phone.getByRole("button", { name: "Explain it aloud" }).tap();
   const prompt = await phone.locator(".learn-prompt").innerText();
@@ -844,12 +835,12 @@ test("explains a card aloud, marked for what's right and how clearly it's put", 
   await expect(phone.getByRole("region", { name: "Answer" })).toBeVisible();
   // The connection goes before the deck on the phone catches up with the attempt, but it isn't
   // offered again, even after a reload.
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   await phone.getByRole("button", { name: "Next" }).tap();
   await phone.reload();
   await expect(phone.locator(".learn-count")).toHaveText(/^\d+ of \d+ minutes this week$/);
   expect(await phone.locator(".learn-prompt").innerText()).not.toBe(prompt);
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   // It's an attempt, and its mistakes are in the log, as a written answer's are.
   const log = (await (await phone.request.get("/api/mistakes")).json()) as {
     mistakes: { source: string; detail: string }[];
@@ -1140,7 +1131,7 @@ test("carries on with follow-ups started elsewhere, through a failed look, offli
   // Offline, they need the server, and the card can be answered as usual meanwhile. Back
   // online, what's being written isn't taken from under the learner; going deeper carries on
   // with those under way.
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   await phone.reload();
   expect(await cardShown()).toBe(key);
   await expect(phone.getByRole("status").filter({ hasText: "under way" })).toContainText(
@@ -1151,7 +1142,7 @@ test("carries on with follow-ups started elsewhere, through a failed look, offli
   await expect(phone.getByRole("button", { name: "Mark my answer" })).toBeDisabled();
   await expect(phone.getByText("Marking it, and going deeper, need the server.")).toBeVisible();
   await phone.getByLabel("Your answer, in your own words").fill("Written on the train");
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   await expect(phone.getByRole("button", { name: "Go deeper" })).toBeEnabled();
   await expect(deeper).toHaveCount(0);
   await expect(phone.getByLabel("Your answer, in your own words")).toHaveValue(
@@ -1164,13 +1155,13 @@ test("carries on with follow-ups started elsewhere, through a failed look, offli
   await expect(deeper.locator(".design-turn.learner").first()).toHaveText("Started on the laptop");
 
   // Offline again, it's rated as usual, which ends them once it reaches the server.
-  await setOffline(context, true);
+  await setOffline(context, link, true);
   await phone.reload();
   expect(await cardShown()).toBe(key);
   await phone.getByRole("button", { name: "Show answer" }).tap();
   await phone.getByRole("button", { name: "Hard" }).tap();
   await expect(phone.locator(".learn-sync")).toHaveText("Offline · 1 to sync");
-  await setOffline(context, false);
+  await setOffline(context, link, false);
   await expect(phone.locator(".learn-sync")).toHaveText("Saved");
   expect((await serverDeck()).schedules[key]?.reviews).toBe(1);
   await expect.poll(followedUp).toEqual([]);
@@ -1541,35 +1532,24 @@ test("brings a forgotten item back in a later step, never straight away as the n
 }) => {
   // Without the service worker, so the initial deck can start fresh without touching the server's
   // state, then run offline against the app's own scheduling while advancing the clock.
+  const otherLink = await Link.open(LEARNING_PORT);
   const other = await browser.newContext({
     ...devices["Pixel 7"],
-    baseURL: `http://127.0.0.1:${LEARNING_PORT}`,
+    baseURL: otherLink.url,
     serviceWorkers: "block",
   });
   const page = await other.newPage();
-  await page.addInitScript(() => {
-    const realNow = Date.now.bind(Date);
-    let shift = 0;
-    Date.now = () => realNow() + shift;
-    Object.assign(window, {
-      advanceMinutes: (minutes: number) => {
-        shift += minutes * 60_000;
-      },
-    });
-  });
-  const advanceMinutes = (minutes: number) =>
-    page.evaluate(
-      (m) => (window as unknown as { advanceMinutes: (n: number) => void }).advanceMinutes(m),
-      minutes,
-    );
-  await page.route("**/api/learning/sync*", async (route) => {
-    const response = await route.fetch();
-    const deck = (await response.json()) as Deck & { follow_ups?: string[] };
+  const advanceMinutes = await movableClock(page);
+  const goOffline = await startFromDeck<
+    Deck & { follow_ups?: string[]; limits: { daily_lessons?: number } }
+  >(other, otherLink, page, (deck) => {
     deck.schedules = {};
     deck.flags = {};
     deck.retirements = {};
     deck.follow_ups = [];
-    await route.fulfill({ response, json: deck });
+    // Only cards, whatever was done with lessons earlier: the clock moves on, and a lesson
+    // skipped for today would come back if it passed midnight.
+    deck.limits.daily_lessons = 0;
   });
 
   // Visit Home first so its snapshot is cached for offline navigation to Probability below, then
@@ -1578,8 +1558,7 @@ test("brings a forgotten item back in a later step, never straight away as the n
   await expect(page.locator(".track", { hasText: "Review" })).toBeVisible();
   await page.locator(".track", { hasText: "Review" }).tap();
   await expect(page.locator(".learn-sync")).toHaveText("Saved");
-  await page.unrouteAll({ behavior: "wait" });
-  await setOffline(other, true);
+  await goOffline();
 
   // Step 1 (three cards): rate the first Forgot, advance past the 10-minute minimum interval so
   // it is already due again by the end of step 1, then finish the step.
@@ -1633,4 +1612,5 @@ test("brings a forgotten item back in a later step, never straight away as the n
   expect((await shown(page)).key).toBe(missed.key);
 
   await other.close();
+  await otherLink.close();
 });

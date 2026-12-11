@@ -87,7 +87,7 @@ vi.mock("../offline/db", () => ({
   mergeAocPuzzle: mocks.mergeAocPuzzle,
 }));
 
-import { ProblemView, PuzzleInput } from "./problem";
+import { ProblemView, PuzzleInput, SampleEditor } from "./problem";
 
 function findVNode(
   node: unknown,
@@ -238,5 +238,57 @@ describe("ProblemView and PuzzleInput puzzle switch handling", () => {
     await Promise.resolve();
 
     expect(findVNode(tree, (v) => v.props.class === "input-text")).toBeNull();
+  });
+});
+
+describe("SampleEditor", () => {
+  beforeEach(() => {
+    hookState.slots = [];
+    hookState.effects = [];
+    hookState.pendingEffects = [];
+  });
+
+  it("keeps part 2's box empty when cleared, rather than showing part 1's sample again", () => {
+    let meta: DayMeta = {
+      ...emptyMeta(),
+      sample_inputs: ["part one\n", null],
+      sample_answers: ["1", "2"],
+    };
+    let tree: unknown;
+    const render = () => {
+      hookState.cursor = 0;
+      hookState.effectCursor = 0;
+      tree = SampleEditor({
+        meta,
+        part: 1,
+        onMeta: (next) => {
+          meta = next;
+          render();
+        },
+      });
+    };
+    hookState.rerender = render;
+    render();
+    const textarea = () => {
+      const found = findVNode(tree, (v) => v.type === "textarea");
+      if (!found) throw new Error("expected a textarea");
+      return found;
+    };
+    const type = (value: string) =>
+      (textarea().props.onInput as (e: { target: { value: string } }) => void)({
+        target: { value },
+      });
+    expect(textarea().props.value).toBe("part one\n");
+
+    type("");
+    expect(textarea().props.value).toBe("");
+    expect(meta.sample_inputs[1]).toBeNull();
+
+    type("\n");
+    expect(textarea().props.value).toBe("\n");
+
+    type("part two\n");
+    expect(textarea().props.value).toBe("part two\n");
+    expect(meta.sample_inputs[1]).toBe("part two\n");
   });
 });

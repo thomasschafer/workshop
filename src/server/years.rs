@@ -3,7 +3,6 @@
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
@@ -89,15 +88,8 @@ pub(super) struct YearCacheStatus {
     error: Option<String>,
 }
 
-fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
-}
-
 fn unlocked_days(year: u16) -> Vec<u8> {
-    let now = now_secs();
+    let now = crate::calendar::now_secs();
     (1..=crate::calendar::days_in(year))
         .filter(|&day| crate::calendar::is_unlocked(year, day, now))
         .collect()
@@ -190,7 +182,7 @@ pub(super) async fn offline_day(
     Path((year, day)): Path<(u16, u8)>,
 ) -> ApiResult<OfflineDay> {
     let p = puzzle(year, day)?;
-    if !crate::calendar::is_unlocked(year, day, now_secs()) {
+    if !crate::calendar::is_unlocked(year, day, crate::calendar::now_secs()) {
         return Err(bad_request(format!(
             "Day {day} of {year} hasn't unlocked yet."
         )));

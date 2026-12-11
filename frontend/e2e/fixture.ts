@@ -11,7 +11,7 @@ import { join, resolve } from "node:path";
 const checkout = createHash("sha256")
   .update(resolve(import.meta.dirname))
   .digest();
-const SERVERS = 9;
+const SERVERS = 10;
 const FIRST_PORT = 20_000 + (checkout.readUInt16BE(0) % Math.floor(10_000 / SERVERS)) * SERVERS;
 const CHECKOUT_HOME = join(tmpdir(), `workshop-e2e-${checkout.toString("hex").slice(0, 12)}`);
 
@@ -57,6 +57,10 @@ export const SKIP_HOME = `${CHECKOUT_HOME}-skip`;
 /** A ninth, for labs: a pack with a lab of its own track, whose lesson is in another. */
 export const LABS_PORT = port(8);
 export const LABS_HOME = `${CHECKOUT_HOME}-labs`;
+
+/** A tenth, for a track kept out of Continue, with a home like the Coding track's. */
+export const TRACKS_PORT = port(9);
+export const TRACKS_HOME = `${CHECKOUT_HOME}-tracks`;
 
 const PUZZLE = `<html><body><main>
 <article class="day-desc"><h2>--- Day 4: Counting Lines ---</h2>
@@ -500,11 +504,11 @@ export const DRILLS_PACK = "drills";
  * A home for the Coding track, with the sample pack's problems and code to read, and a pack
  * whose items are all in a track kept out of Continue: cards, code to read and a problem.
  */
-export function createCodingHome(): void {
-  const drills = join(CODING_HOME, DRILLS_PACK);
+export function createCodingHome(home: string, port: number): void {
+  const drills = join(home, DRILLS_PACK);
   writeHome({
-    home: CODING_HOME,
-    port: CODING_PORT,
+    home,
+    port,
     year: 2017,
     day: 4,
     puzzle: PUZZLE,

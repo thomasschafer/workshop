@@ -684,6 +684,17 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// When each attempted item was first attempted, in milliseconds since 1970.
+    pub fn first_attempts(&self) -> Result<BTreeMap<String, i64>> {
+        let connection = self.connection();
+        let mut statement =
+            connection.prepare("SELECT item, MIN(answered_at) FROM attempts GROUP BY item")?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// Adds mistakes to the log, ignoring any already there, so a mistake found again, such as
     /// from an attempt synced twice, is only logged once.
     pub fn record_mistakes(&self, mistakes: &[NewMistake]) -> Result<()> {

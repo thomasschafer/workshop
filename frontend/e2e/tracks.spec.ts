@@ -1,16 +1,22 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type BrowserContext, devices, expect, type Page, test } from "@playwright/test";
-import { CODING_HOME, CODING_PORT, DRILLS_PACK } from "./fixture";
+import { type BrowserContext, devices, expect, type Page } from "@playwright/test";
+import { createCodingHome, DRILLS_PACK, TRACKS_HOME, TRACKS_PORT } from "./fixture";
+import { testWith } from "./server";
 
-// A pack's track kept out of Continue, Drills, on the Coding track's server, beside the sample
-// pack: its cards, code to read and problem are only offered once it's opened.
+const test = testWith({
+  home: TRACKS_HOME,
+  port: TRACKS_PORT,
+  create: () => createCodingHome(TRACKS_HOME, TRACKS_PORT),
+});
+
+// A pack's track kept out of Continue, Drills, beside the sample pack: its cards, code to read and problem are only offered once it's opened.
 test.describe.configure({ mode: "serial" });
 
 let context: BrowserContext;
 let phone: Page;
 
-const token = () => readFileSync(join(CODING_HOME, "config", "token"), "utf8").trim();
+const token = () => readFileSync(join(TRACKS_HOME, "config", "token"), "utf8").trim();
 
 interface DeckProgress {
   reviews_today: number;
@@ -34,7 +40,7 @@ async function done(): Promise<{ rest: DeckProgress; drills: DeckProgress | null
 test.beforeAll(async ({ browser }) => {
   context = await browser.newContext({
     ...devices["Pixel 7"],
-    baseURL: `http://127.0.0.1:${CODING_PORT}`,
+    baseURL: `http://127.0.0.1:${TRACKS_PORT}`,
   });
   phone = await context.newPage();
   await phone.goto(`/?token=${token()}`);

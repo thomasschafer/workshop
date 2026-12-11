@@ -203,6 +203,11 @@ pub enum Tab {
     Discuss,
 }
 
+pub enum SavedQuestionChange {
+    Add(String),
+    Remove(String),
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct UiState {
@@ -405,6 +410,42 @@ impl Workspace {
 
     pub fn save_ui_state(&self, state: &UiState) -> Result<()> {
         files::write_atomic(&self.paths.state_file(), &serde_json::to_vec_pretty(state)?)
+    }
+
+    /// Questions saved to ask a coach again, oldest first.
+    pub fn load_saved_questions(&self) -> Result<Vec<String>> {
+        match read_optional(&self.paths.saved_questions_file())? {
+            Some(json) => serde_json::from_str(&json).context("reading saved questions"),
+            None => Ok(Vec::new()),
+        }
+    }
+
+    /// Adds or removes one saved question, returning the questions as they are afterwards. Each
+    /// change is made to the list as stored, so devices changing it at once don't undo each
+    /// other's changes.
+    pub fn change_saved_questions(&self, change: SavedQuestionChange) -> Result<Vec<String>> {
+        let _guard = self
+            .save_lock
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut questions = self.load_saved_questions()?;
+        match change {
+            SavedQuestionChange::Add(text) => {
+                let text = text.trim();
+                if text.is_empty() {
+                    bail!("a saved question can't be empty");
+                }
+                if !questions.iter().any(|q| q == text) {
+                    questions.push(text.to_owned());
+                }
+            }
+            SavedQuestionChange::Remove(text) => questions.retain(|q| *q != text),
+        }
+        files::write_atomic(
+            &self.paths.saved_questions_file(),
+            &serde_json::to_vec_pretty(&questions)?,
+        )?;
+        Ok(questions)
     }
 
     /// Commits changes to tracked files and any new files Workshop owns, then pushes if there is
@@ -720,6 +761,32 @@ mod tests {
         ));
         assert!(saved.path.starts_with(workspace.paths.data_dir));
         assert!(!workspace.solutions_dir.join("notes").exists());
+    }
+
+    #[test]
+    fn saves_questions_once_each_and_removes_them() {
+        let (_dir, workspace, _) = setup();
+        assert!(workspace.load_saved_questions().unwrap().is_empty());
+        workspace
+            .change_saved_questions(SavedQuestionChange::Add("  How can I tidy this?\n".into()))
+            .unwrap();
+        workspace
+            .change_saved_questions(SavedQuestionChange::Add("Is there a faster way?".into()))
+            .unwrap();
+        let again = workspace
+            .change_saved_questions(SavedQuestionChange::Add("How can I tidy this?".into()))
+            .unwrap();
+        assert_eq!(again, ["How can I tidy this?", "Is there a faster way?"]);
+        assert!(
+            workspace
+                .change_saved_questions(SavedQuestionChange::Add(" ".into()))
+                .is_err()
+        );
+        let left = workspace
+            .change_saved_questions(SavedQuestionChange::Remove("How can I tidy this?".into()))
+            .unwrap();
+        assert_eq!(left, ["Is there a faster way?"]);
+        assert_eq!(workspace.load_saved_questions().unwrap(), left);
     }
 
     #[test]

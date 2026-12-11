@@ -15,7 +15,7 @@ use jiff::tz::TimeZone;
 use serde::{Deserialize, Serialize};
 use workshop_pack::Pack;
 
-use super::{Desk, LastRun, run};
+use super::{Desk, LastRun, RunTrigger, pacing, run};
 use crate::config::Config;
 use crate::learning::Learning;
 use crate::paths::Paths;
@@ -48,6 +48,12 @@ enum Unit {
 }
 
 impl Every {
+    /// Default schedule cadence: once a day.
+    pub const DEFAULT: Self = Self {
+        count: 1,
+        unit: Unit::Days,
+    };
+
     pub fn ms(self) -> i64 {
         let unit = match self.unit {
             Unit::Hours => HOUR_MS,
@@ -134,6 +140,11 @@ pub struct TimeOfDay {
     minute: i8,
 }
 
+impl TimeOfDay {
+    /// Default time of day for scheduled checks: 02:00 on this computer's clock.
+    pub const DEFAULT: Self = Self { hour: 2, minute: 0 };
+}
+
 impl FromStr for TimeOfDay {
     type Err = String;
 
@@ -214,19 +225,28 @@ pub fn next_run(
 /// What the scheduler keeps between runs, in the author's files.
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Kept {
-    /// When the scheduler last started a run.
+    /// When the scheduler last checked or started a run.
     last_started_at: Option<i64>,
+    /// Whether the learner has paused scheduled runs.
+    #[serde(default)]
+    paused: bool,
 }
 
 const KEPT: &str = "schedule.json";
 
-/// When the next scheduled run is due, or None when the author isn't scheduled, or has no pack
+pub(super) fn is_paused(desk: &Desk) -> Result<bool> {
+    let kept: Kept = desk.read(KEPT)?;
+    Ok(kept.paused)
+}
+
+pub(super) fn set_paused(desk: &Desk, paused: bool) -> Result<()> {
+    desk.change(KEPT, |kept: &mut Kept| kept.paused = paused)
+}
+
+/// When the next scheduled check is due, or None when scheduled runs are off, or there is no pack
 /// of the learner's own to write for.
 pub fn next_scheduled(config: &Config, desk: &Desk, now: i64) -> Result<Option<i64>> {
-    let Some(every) = config.author.every else {
-        return Ok(None);
-    };
-    if config.learning.packs.is_empty() {
+    if !config.author.scheduled || config.learning.packs.is_empty() {
         return Ok(None);
     }
     let kept: Kept = desk.read(KEPT)?;
@@ -234,21 +254,30 @@ pub fn next_scheduled(config: &Config, desk: &Desk, now: i64) -> Result<Option<i
     let last = kept
         .last_started_at
         .into_iter()
-        .chain(desk.last_run()?.map(|run| run.started_at))
+        .chain(desk.history()?.first().map(|run| run.started_at))
         .max();
-    next_run(every, config.author.after, last, now, &TimeZone::system()).map(Some)
+    next_run(
+        config.author.every,
+        config.author.after,
+        last,
+        now,
+        &TimeZone::system(),
+    )
+    .map(Some)
 }
 
 /// What the scheduler found to do when it looked.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Looked {
-    /// Nothing is scheduled.
+    /// Scheduled runs are turned off or there are no user packs.
     Off,
+    /// Scheduled runs are paused by the learner.
+    Paused,
     /// Not due yet: look again this much later.
     Wait(Duration),
     /// Another run was going, so this one waits.
     Busy,
-    /// It ran, for these packs.
+    /// Checked at the scheduled time, and ran for these packs (empty if none were running low).
     Ran(Vec<String>),
 }
 
@@ -264,11 +293,15 @@ pub struct Scheduler<'a> {
 }
 
 impl Scheduler<'_> {
-    /// Runs the author for each of the learner's packs if a run is due at `now`.
+    /// Checks each of the learner's packs if a scheduled check is due at `now`, running the
+    /// author for those that are running low (or all of them when pacing is off).
     pub async fn look(&self, now: i64) -> Result<Looked> {
         let Some(next) = next_scheduled(self.config, self.desk, now)? else {
             return Ok(Looked::Off);
         };
+        if self.desk.is_paused()? {
+            return Ok(Looked::Paused);
+        }
         if next > now {
             let wait = Duration::from_millis(u64::try_from(next - now).unwrap_or(0));
             return Ok(Looked::Wait(wait.min(LONGEST_WAIT)));
@@ -286,23 +319,33 @@ impl Scheduler<'_> {
         if self.desk.try_lock()?.is_none() {
             return Ok(Looked::Busy);
         }
-        // Kept before running, so a restart part-way through doesn't start it again.
-        self.desk.write(
-            KEPT,
-            &Kept {
-                last_started_at: Some(now),
-            },
-        )?;
+        // Kept before running, so a restart part-way through doesn't start it again, and so packs
+        // skipped by pacing still count as checked until the next scheduled time.
+        self.desk
+            .change(KEPT, |kept: &mut Kept| kept.last_started_at = Some(now))?;
         let mut ran = Vec::new();
         for dir in &self.config.learning.packs {
-            let (id, name) = match Pack::load(dir) {
-                Ok(pack) => (pack.manifest.id, pack.manifest.name),
+            let pack = match Pack::load(dir) {
+                Ok(pack) => pack,
                 Err(err) => {
                     let message = failed(&dir.display().to_string(), &format!("{err:#}"));
                     self.notifier.send_to_all(&message).await;
                     continue;
                 }
             };
+            let id = pack.manifest.id.clone();
+            let name = pack.manifest.name.clone();
+            if self.config.author.pace_weeks > 0 {
+                let state = pacing(self.learning, &pack, self.config.author.pace_weeks, now)?;
+                if !state.running_low {
+                    tracing::info!(
+                        "skipping scheduled author run for {name}: {} untried items (threshold {})",
+                        state.untried,
+                        state.threshold
+                    );
+                    continue;
+                }
+            }
             tracing::info!("running the author for {name}, as scheduled");
             let message = match run(
                 self.config,
@@ -311,6 +354,7 @@ impl Scheduler<'_> {
                 self.desk,
                 self.notifier.clone(),
                 Some(&id),
+                RunTrigger::Scheduled,
             )
             .await
             {
@@ -328,6 +372,7 @@ impl Scheduler<'_> {
         loop {
             let wait = match self.look(crate::learning::now_ms()).await {
                 Ok(Looked::Off) => LONGEST_WAIT,
+                Ok(Looked::Paused) => BUSY_WAIT,
                 Ok(Looked::Wait(wait)) => wait,
                 Ok(Looked::Busy) => BUSY_WAIT,
                 Ok(Looked::Ran(_)) => Duration::from_secs(1),
@@ -371,7 +416,7 @@ pub fn finished(pack: &str, last: &LastRun) -> workshop_push::Message {
         } else {
             format!("{}.", said.join(", "))
         },
-        url: "/pack".to_owned(),
+        url: "/author".to_owned(),
     }
 }
 
@@ -388,19 +433,16 @@ pub fn failed(pack: &str, error: &str) -> workshop_push::Message {
     workshop_push::Message {
         title: format!("The author's run for {pack} failed"),
         body,
-        url: "/pack".to_owned(),
+        url: "/author".to_owned(),
     }
 }
 
 /// Checks `every` and `after` together, as the config is read.
-pub fn check(every: Option<Every>, after: Option<TimeOfDay>) -> Result<()> {
-    match (every, after) {
-        (None, Some(_)) => bail!("[author] after needs every, to say how often to run"),
-        (Some(every), Some(_)) if every.ms() < DAY_MS => {
-            bail!("[author] after is a time of day, so every should be at least a day")
-        }
-        _ => Ok(()),
+pub fn check(every: Every, after: Option<TimeOfDay>) -> Result<()> {
+    if after.is_some() && every.ms() < DAY_MS {
+        bail!("[author] after is a time of day, so every should be at least a day");
     }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -437,9 +479,9 @@ mod tests {
         for bad in ["2:30", "24:00", "02:60", "0230", "02:3a"] {
             assert!(bad.parse::<TimeOfDay>().is_err(), "{bad:?}");
         }
-        assert!(check(None, Some("02:00".parse().unwrap())).is_err());
-        assert!(check(Some("12h".parse().unwrap()), Some("02:00".parse().unwrap())).is_err());
-        assert!(check(Some("1d".parse().unwrap()), Some("02:00".parse().unwrap())).is_ok());
+        assert!(check("12h".parse().unwrap(), Some("02:00".parse().unwrap())).is_err());
+        assert!(check("12h".parse().unwrap(), None).is_ok());
+        assert!(check("1d".parse().unwrap(), Some("02:00".parse().unwrap())).is_ok());
     }
 
     #[test]
@@ -514,7 +556,7 @@ mod tests {
         let message = finished("My pack", &last(Some(report), None));
         assert_eq!(message.title, "The author has topped up My pack");
         assert_eq!(message.body, "2 items added, 1 item waiting for approval.");
-        assert_eq!(message.url, "/pack");
+        assert_eq!(message.url, "/author");
         let nothing = finished("My pack", &last(Some(Default::default()), None));
         assert_eq!(nothing.body, "Nothing new this time.");
         let broken = finished("My pack", &last(None, Some("the writer timed out\nmore")));

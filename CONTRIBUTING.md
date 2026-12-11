@@ -16,7 +16,7 @@ mise run build       # a release binary with the frontend embedded
 
 `serve` serves to your phone over Tailscale when it's installed, and takes `--https-port` as `workshop serve` does. `dev` runs alongside any Workshop you already use: on port 7879, with its own settings and history in `.dev`, starting from a copy of your config and Advent of Code cookie. `mise run dev --tailscale` serves it to your phone too, on its own HTTPS port. Both keep macOS awake while they run.
 
-CI runs the Rust tests on Linux and macOS, and the browser tests in Chromium and WebKit on Linux and in WebKit on macOS. Running the CI workflow by hand, from the Actions tab or with `gh workflow run ci.yml`, adds Windows and Chromium on macOS. On CI, a browser test that fails gets one retry; `mise run ci-flakes` lists the tests that failed or only passed on a retry across recent runs, so they can be steadied rather than left to retry.
+CI runs the Rust tests on Linux and macOS, and the browser tests in Chromium and WebKit on Linux and in WebKit on macOS. Running the CI workflow by hand, from the Actions tab or with `gh workflow run ci.yml`, adds Windows and Chromium on macOS. Each file of browser tests has a server of its own, started from a fresh home, and the tests in it run in order, sharing what they've done. On CI, a browser test that fails gets one retry, for which its file starts again with a fresh server; `mise run ci-flakes` lists the tests that failed or only passed on a retry across recent runs, so they can be steadied rather than left to retry.
 
 A development build won't touch your real config and data: run without `WORKSHOP_HOME`, it refuses to start, so set it to a directory of its own, as `mise run dev`, the tests and the browser tests do. `mise run eval` and `mise run doctor` use a release build, as they're for your own setup.
 
@@ -106,7 +106,7 @@ Then:
 1. Register the file in `BUILTIN` in `src/language.rs`.
 2. Add the syntax mode to `LANGUAGES` in `frontend/src/editor.ts`. CodeMirror's `@codemirror/legacy-modes` has modes for most languages, and some have a dedicated `@codemirror/lang-*` package.
 3. Add edit eval cases in `evals/`, registered in `src/eval.rs`, and check them with `mise run eval`.
-4. Check it works with the real toolchain: add a case to `frontend/scripts/check-languages.ts` and run `mise run check-languages -- <id>`.
+4. Check it works with the real toolchain: add a case to `frontend/scripts/check-languages.ts` and run `mise run check-languages -- <id>`. The check installs the language's programs from the profile's `[toolchain]` with mise, as setup does, so give the profile one.
 
 Commands are lists of arguments, not shell strings. The placeholders are `{file}`, `{dir}` (the solution's directory), `{build_dir}` (a scratch directory outside the solutions repo, for build output), `{year}` (`practice` for the practice puzzle) and `{day}`; `{day:02}` pads with zeros. An unknown placeholder is an error. Commands run in the solution's directory.
 
@@ -200,7 +200,7 @@ A manifest like this usually makes the solutions a project, so write it with the
 
 The patterns are matched in the browser too, so keep to regex syntax that Rust and JavaScript share. Make sure the language server picks up the environment. Installer output is shown as it happens and kept for the user to read, so a failure should explain itself there.
 
-`mise run check-packages [-- <id>...]` checks the built-in profiles against the real toolchains: a missing module is found, looked up, installed, and then seen by the language server and the solution. It needs the network, so it isn't part of CI; run it when you change how packages work.
+`mise run check-packages [-- <id>...]` checks the built-in profiles against the real toolchains: a missing module is found, looked up, installed, and then seen by the language server and the solution. It installs each language's programs from its profile's `[toolchain]` with mise and needs the network, so it runs weekly in the Toolchains workflow rather than on every push; run it when you change how packages work.
 
 ### Toolchain
 

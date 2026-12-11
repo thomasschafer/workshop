@@ -1,4 +1,5 @@
 import type { Conversation } from "../hooks/useConversation";
+import type { SavedQuestions } from "../hooks/useSavedQuestions";
 import { DiscussView } from "../views/discuss";
 import { Modal } from "../views/modal";
 
@@ -10,6 +11,7 @@ export function TutorSheet({
   onModel,
   online,
   onClose,
+  saved,
 }: {
   conversation: Conversation;
   models: string[];
@@ -17,6 +19,7 @@ export function TutorSheet({
   onModel: (model: string) => void;
   online: boolean;
   onClose: () => void;
+  saved: SavedQuestions;
 }) {
   return (
     <Modal title="Tutor" onClose={onClose} shape="full">
@@ -40,6 +43,7 @@ export function TutorSheet({
         onCancel={conversation.cancel}
         onRetry={() => void conversation.retry()}
         onClear={conversation.clear}
+        saved={saved}
         intro="Stuck? Ask for a hint. The tutor sees the problem, your plan and your code, and nudges you towards the next step without giving the solution away."
       />
     </Modal>

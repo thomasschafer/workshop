@@ -41,7 +41,7 @@ pub(super) async fn home(
     let advent_of_code = AdventOfCode {
         last: app.workspace.load_ui_state()?.puzzle,
         has_session: app.aoc.has_session(),
-        now: crate::notify::now_secs(),
+        now: crate::calendar::now_secs(),
         // Only what's cached, so the home screen never waits on Advent of Code.
         stars: |puzzle| match app.aoc.cached_problem(puzzle) {
             Ok(problem) => problem.map(|p| p.stars),
