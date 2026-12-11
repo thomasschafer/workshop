@@ -37,6 +37,7 @@ export function helixSettings(config: HelixConfigJson): HelixSettings {
       render: guides.render ?? DEFAULT_OPTIONS.indentGuides.render,
       skipLevels: guides["skip-levels"] ?? DEFAULT_OPTIONS.indentGuides.skipLevels,
     },
+    keepIndentOnEscape: config["keep-indent-on-escape"] ?? DEFAULT_OPTIONS.keepIndentOnEscape,
   };
   return { keymaps, options, problems };
 }

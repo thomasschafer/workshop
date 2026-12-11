@@ -88,6 +88,8 @@ export function useConversation(
   ask: Ask,
   nothing: string,
   onReply?: () => void,
+  /** The learner's code now, kept with each message they send, if there's code to keep. */
+  code?: () => string | null,
 ) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [thinking, setThinking] = useState(false);
@@ -105,7 +107,11 @@ export function useConversation(
   const onReplyRef = useRef(onReply);
   onReplyRef.current = onReply;
   /** The reply being waited for; one that's been replaced or let go of changes nothing. */
-  const activeRef = useRef<{ token: symbol; id: string; controller: AbortController } | null>(null);
+  const activeRef = useRef<{
+    token: symbol;
+    id: string;
+    controller: AbortController;
+  } | null>(null);
 
   const setDraft = (next: string) => {
     draftRef.current = next;
@@ -221,7 +227,10 @@ export function useConversation(
       setError(nothing);
       return "failed";
     }
-    const next: Turn[] = [...turnsRef.current, { speaker: "user", text }];
+    const codeNow = code?.() ?? null;
+    const turn: Turn =
+      codeNow === null ? { speaker: "user", text } : { speaker: "user", text, code: codeNow };
+    const next: Turn[] = [...turnsRef.current, turn];
     update(key, next);
     return askNow(key, next);
   };

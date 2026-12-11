@@ -295,8 +295,16 @@ async fn main() -> Result<()> {
             let desk = author::Desk::new(&paths.data_dir);
             let notifier = Arc::new(workshop_push::Notifier::load(&paths.data_dir)?);
             println!("The author is writing; this can take a while.");
-            let last =
-                author::run(&config, &paths, &learning, &desk, notifier, pack.as_deref()).await?;
+            let last = author::run(
+                &config,
+                &paths,
+                &learning,
+                &desk,
+                notifier,
+                pack.as_deref(),
+                author::RunTrigger::Command,
+            )
+            .await?;
             print!("{}", author::summary(&last));
             if last.error.is_some() {
                 std::process::exit(1);

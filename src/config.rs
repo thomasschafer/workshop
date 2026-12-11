@@ -25,7 +25,40 @@ struct RawConfig {
     snippets: Vec<Snippet>,
     editor: EditorConfig,
     learning: RawLearningConfig,
-    author: AuthorConfig,
+    author: RawAuthorConfig,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct RawAuthorConfig {
+    writer: AuthorModel,
+    reviewer: Option<AuthorModel>,
+    max_items: usize,
+    discussion_rounds: usize,
+    fix_rounds: usize,
+    timeout_minutes: u64,
+    scheduled: bool,
+    every: Option<crate::author::schedule::Every>,
+    after: Option<crate::author::schedule::TimeOfDay>,
+    pace_weeks: u32,
+}
+
+impl Default for RawAuthorConfig {
+    fn default() -> Self {
+        let defaults = AuthorConfig::default();
+        Self {
+            writer: defaults.writer,
+            reviewer: defaults.reviewer,
+            max_items: defaults.max_items,
+            discussion_rounds: defaults.discussion_rounds,
+            fix_rounds: defaults.fix_rounds,
+            timeout_minutes: defaults.timeout_minutes,
+            scheduled: defaults.scheduled,
+            every: None,
+            after: None,
+            pace_weeks: defaults.pace_weeks,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -61,8 +94,7 @@ pub struct LearningConfig {
 }
 
 /// The author: the models that write items and review them, and how much a run may do.
-#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
-#[serde(deny_unknown_fields, default)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct AuthorConfig {
     /// Writes items, with tools confined to a copy of the pack: a strong model.
     pub writer: AuthorModel,
@@ -80,13 +112,17 @@ pub struct AuthorConfig {
     pub fix_rounds: usize,
     /// The longest a model may take over one turn.
     pub timeout_minutes: u64,
-    /// How often the server runs the author by itself, for each pack of the learner's own, if
-    /// at all.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub every: Option<crate::author::schedule::Every>,
-    /// The time of day, on this computer's clock, a scheduled run waits for.
+    /// Whether the server runs the author by itself on its schedule.
+    pub scheduled: bool,
+    /// How often the server checks (or runs) the author by itself, for each pack of the
+    /// learner's own.
+    pub every: crate::author::schedule::Every,
+    /// The time of day, on this computer's clock, a scheduled check waits for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<crate::author::schedule::TimeOfDay>,
+    /// Keep at least this many weeks' worth of untried items (at least 5) before a scheduled
+    /// check writes more; 0 turns pacing off, so every scheduled check runs.
+    pub pace_weeks: u32,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, Serialize)]
@@ -108,8 +144,10 @@ impl Default for AuthorConfig {
             discussion_rounds: 2,
             fix_rounds: 2,
             timeout_minutes: 20,
-            every: None,
-            after: None,
+            scheduled: true,
+            every: crate::author::schedule::Every::DEFAULT,
+            after: Some(crate::author::schedule::TimeOfDay::DEFAULT),
+            pace_weeks: 2,
         }
     }
 }
@@ -241,6 +279,10 @@ pub struct HelixConfig {
     pub cursor_shape: Option<CursorShapes>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub indent_guides: Option<IndentGuidesConfig>,
+    /// Workshop's own, as Helix has no such option: whether leaving insert mode keeps the
+    /// indentation of a new line left blank, which Helix removes.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub keep_indent_on_escape: Option<bool>,
     /// Keymaps by mode, in Helix's format, which the app reads and checks.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keys: Option<serde_json::Value>,
@@ -486,7 +528,30 @@ impl Config {
             }
         }
 
-        let author = raw.author;
+        let raw_author = raw.author;
+        // Out of the box, check daily after 02:00. A config that sets `every` without `after`
+        // keeps `after` unset, so intervals shorter than a day (such as "12h") and unanchored
+        // schedules (such as `every = "7d"`) keep working as written.
+        let (every, after) = match (raw_author.every, raw_author.after) {
+            (None, None) => (
+                crate::author::schedule::Every::DEFAULT,
+                Some(crate::author::schedule::TimeOfDay::DEFAULT),
+            ),
+            (None, Some(after)) => (crate::author::schedule::Every::DEFAULT, Some(after)),
+            (Some(every), after) => (every, after),
+        };
+        let author = AuthorConfig {
+            writer: raw_author.writer,
+            reviewer: raw_author.reviewer,
+            max_items: raw_author.max_items,
+            discussion_rounds: raw_author.discussion_rounds,
+            fix_rounds: raw_author.fix_rounds,
+            timeout_minutes: raw_author.timeout_minutes,
+            scheduled: raw_author.scheduled,
+            every,
+            after,
+            pace_weeks: raw_author.pace_weeks,
+        };
         let roles = [
             ("writer", Some(&author.writer)),
             ("reviewer", author.reviewer.as_ref()),
@@ -593,6 +658,7 @@ mod tests {
         assert_eq!(config.models.edit.model, "haiku");
         assert_eq!(config.models.discuss.models.len(), 3);
         assert!(config.providers.contains_key("claude"));
+        assert_eq!(config.author, AuthorConfig::default());
     }
 
     #[test]
@@ -621,14 +687,34 @@ mod tests {
     }
 
     #[test]
-    fn schedules_the_author_only_when_asked() {
+    fn schedules_the_author_by_default_and_respects_overrides() {
         let config = Config::parse("").unwrap();
-        assert_eq!((config.author.every, config.author.after), (None, None));
-        let weekly = Config::parse("[author]\nevery = \"7d\"\nafter = \"02:00\"").unwrap();
-        assert_eq!(weekly.author.every.unwrap().to_string(), "7d");
-        assert_eq!(weekly.author.after.unwrap().to_string(), "02:00");
+        assert!(config.author.scheduled);
+        assert_eq!(config.author.every.to_string(), "1d");
+        assert_eq!(config.author.after.unwrap().to_string(), "02:00");
+        assert_eq!(config.author.pace_weeks, 2);
+
+        let off = Config::parse("[author]\nscheduled = false\npace_weeks = 0").unwrap();
+        assert!(!off.author.scheduled);
+        assert_eq!(off.author.pace_weeks, 0);
+
+        let weekly = Config::parse("[author]\nevery = \"7d\"\nafter = \"03:00\"").unwrap();
+        assert_eq!(weekly.author.every.to_string(), "7d");
+        assert_eq!(weekly.author.after.unwrap().to_string(), "03:00");
+
+        let unanchored = Config::parse("[author]\nevery = \"12h\"").unwrap();
+        assert_eq!(unanchored.author.every.to_string(), "12h");
+        assert_eq!(unanchored.author.after, None);
+
+        let custom_after = Config::parse("[author]\nafter = \"04:30\"").unwrap();
+        assert_eq!(custom_after.author.every.to_string(), "1d");
+        assert_eq!(custom_after.author.after.unwrap().to_string(), "04:30");
+
         for (source, expected) in [
-            ("[author]\nafter = \"02:00\"", "after needs every"),
+            (
+                "[author]\nevery = \"12h\"\nafter = \"02:00\"",
+                "at least a day",
+            ),
             ("[author]\nevery = \"7x\"", "hours, days or weeks"),
             ("[author]\nevery = \"7d\"\nafter = \"2am\"", "HH:MM"),
         ] {
@@ -668,6 +754,7 @@ mod tests {
             color-modes = true
             smart-tab = { enable = false, supersede-menu = true }
             indent-guides = { render = false, skip-levels = 1 }
+            keep-indent-on-escape = true
 
             [editor.helix.keys.normal]
             X = "extend_line_above"
@@ -695,6 +782,7 @@ mod tests {
                 skip_levels: Some(1),
             })
         );
+        assert_eq!(helix.keep_indent_on_escape, Some(true));
         let keys = helix.keys.as_ref().unwrap();
         assert_eq!(keys["normal"]["X"], "extend_line_above");
         assert_eq!(keys["normal"]["space"]["p"], "paste_after");

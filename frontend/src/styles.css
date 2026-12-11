@@ -657,6 +657,54 @@ html[data-tab-turn] .content {
   overflow-y: auto;
 }
 
+.saved-questions-bar {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.saved-questions-bar:empty {
+  display: none;
+}
+
+.saved-questions-bar .text-button:only-child {
+  margin-left: auto;
+}
+
+.saved-questions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.saved-questions li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.saved-question {
+  flex: 1;
+  min-width: 0;
+  text-align: left;
+  white-space: pre-wrap;
+  padding: 8px 12px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+}
+
+.saved-questions .forget {
+  flex: none;
+  font-size: 18px;
+  line-height: 1;
+  padding: 8px 4px;
+}
+
 /* Sheets */
 
 .sheet-header {

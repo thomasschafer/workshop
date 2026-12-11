@@ -258,6 +258,45 @@ describe("incremental parsing", () => {
     }
   });
 
+  it("drops an injection whose node an edit replaces, up to the end of the text", () => {
+    // Opening a comment that runs to the end, which is injected into, then replacing all of it,
+    // leaves no comment, so nothing may still treat its old place as one.
+    const startText =
+      "module Main (main) where\n\nimport Data.List (sort)\n\nmain :: IO ()\nmain = do\n" +
+      "  input <- getContents\n  print (sum (map fst xs))\n  putStrLn $ g x\n";
+    let state = EditorState.create({ doc: startText });
+    const syntax = SyntaxTree.parse(startText, "haskell");
+    try {
+      const open = startText.indexOf("Ln $");
+      for (const changes of [
+        { from: open, insert: "{-" },
+        { from: open, to: startText.length + 2, insert: "(y)" },
+      ]) {
+        const tr = state.update({ changes });
+        const edits = changeSetToEdits(state.doc, tr.changes);
+        state = tr.state;
+        syntax.update(state.doc.toString(), edits);
+      }
+      const nextText = state.doc.toString();
+      expect(nextText.endsWith("  putStr(y)")).toBe(true);
+
+      const fresh = SyntaxTree.parse(nextText, "haskell");
+      try {
+        const close = nextText.lastIndexOf(")");
+        expect(syntax.treeForRange(close, close, nextText).rootNode.toString()).toBe(
+          fresh.treeForRange(close, close, nextText).rootNode.toString(),
+        );
+        expect(
+          highlightRange(syntax, nextText, 0, nextText.length, WORKSHOP_SYNTAX_SCOPES),
+        ).toEqual(highlightRange(fresh, nextText, 0, nextText.length, WORKSHOP_SYNTAX_SCOPES));
+      } finally {
+        fresh.delete();
+      }
+    } finally {
+      syntax.delete();
+    }
+  });
+
   it("produces identical highlights to a fresh parse across random edit sequences (locals + injections)", () => {
     let seed = 0x5eed_cafe;
     const nextInt = (max: number): number => {

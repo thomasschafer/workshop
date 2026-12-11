@@ -1,11 +1,11 @@
 //! Notifications when puzzles unlock, sent with Web Push to devices that asked for them. Off
 //! unless a device turns them on.
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use workshop_push::{Message, Notifier};
 
-use crate::calendar::next_unlock;
+use crate::calendar::{next_unlock, now_secs};
 
 /// What a device is told when a puzzle unlocks.
 pub fn unlocked(year: u16, day: u8) -> Message {
@@ -39,13 +39,6 @@ pub async fn notify_unlocks(notifier: &Notifier) {
         // Past this unlock, so the next pass finds the following one.
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-}
-
-pub fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
 }
 
 #[cfg(test)]

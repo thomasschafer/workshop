@@ -86,8 +86,14 @@ pub fn router(app: Shared) -> Router {
         .route("/packs/import", post(packs::import))
         .route("/author", get(author::author))
         .route("/author/run", post(author::top_up))
+        .route("/author/pause", post(author::pause))
+        .route("/author/resume", post(author::resume))
+        .route("/author/history", get(author::history))
+        .route("/author/notes/{pack}", put(author::set_notes))
         .route("/author/queue/{id}", post(author::decide))
+        .route("/author/questions/dismiss-all", post(author::dismiss_all))
         .route("/author/questions/{id}", post(author::answer))
+        .route("/author/questions/{id}/dismiss", post(author::dismiss))
         .route("/cards/{pack}/{item}/review", post(grading::review))
         .route("/cards/{pack}/{item}/fix", post(grading::fix))
         .route("/cards/{pack}/{item}/follow-ups", get(follow_ups::open))
@@ -151,6 +157,10 @@ pub fn router(app: Shared) -> Router {
             post(coding::cancel_toolchain_install),
         )
         .route("/state", put(client::save_state))
+        .route(
+            "/saved-questions",
+            post(client::save_question).delete(client::forget_question),
+        )
         .route("/doctor", get(setup::run_doctor))
         .route(
             "/models",

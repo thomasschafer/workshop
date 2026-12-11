@@ -8,8 +8,9 @@ import { LabScreen } from "../grading/lab";
 import { LessonScreen } from "../learning/lesson";
 import { type OpenLessonOptions, Practice, type PracticeFlow } from "../learning/practice";
 import { learning } from "../learning/sync";
-import { onNotificationOpen } from "../notifications";
+import { onNotificationUrl, puzzleToOpen } from "../notifications";
 import { writeCachedBootstrap } from "../offline/bootstrap";
+import { AuthorScreen } from "../pack/author";
 import { PackScreen } from "../pack/screen";
 import { GoalsScreen } from "../progress/goals";
 import { MistakesScreen } from "../progress/mistakes";
@@ -172,11 +173,24 @@ export function Shell({ boot: initialBoot }: { boot: Bootstrap }) {
     );
   }, [route.screen]);
 
-  // Advent of Code opens the puzzle a notification is about itself, once it's showing.
+  // A tapped notification opens its destination even when Workshop is already open;
+  // Advent of Code handles puzzle notifications itself while it's showing.
   useEffect(() => {
-    if (route.screen !== "home") return;
-    return onNotificationOpen((year, day) => void go({ kind: "puzzle", puzzle: { year, day } }));
-  }, [route.screen]);
+    return onNotificationUrl((url) => {
+      if (url.origin !== location.origin) return;
+      const puzzle = puzzleToOpen(url.search);
+      if (puzzle) {
+        if (routeRef.current.screen !== "advent-of-code") {
+          void go({ kind: "puzzle", puzzle });
+        }
+        return;
+      }
+      const next = routeOf(url.pathname, url.search);
+      if (pathOf(next) !== pathOf(routeRef.current)) {
+        open(next);
+      }
+    });
+  }, []);
 
   const open = (next: Route) => {
     if (next.screen !== "lesson" && next.screen !== "practice") {
@@ -207,8 +221,10 @@ export function Shell({ boot: initialBoot }: { boot: Bootstrap }) {
         return <Home onGo={(destination) => void go(destination)} onOpen={open} />;
       case "mistakes":
         return <MistakesScreen onHome={goHome} />;
+      case "author":
+        return <AuthorScreen onHome={goHome} />;
       case "pack":
-        return <PackScreen onHome={goHome} />;
+        return <PackScreen onHome={goHome} onOpenAuthor={() => open({ screen: "author" })} />;
       case "design":
         return (
           <DesignScreen

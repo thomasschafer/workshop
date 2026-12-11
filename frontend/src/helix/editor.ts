@@ -58,6 +58,11 @@ export interface HelixOptions {
   readonly jumpLabelAlphabet: string;
   /** Vertical guides drawn over leading whitespace at each indentation level. */
   readonly indentGuides: IndentGuidesConfig;
+  /**
+   * Leaving insert mode keeps the indentation of a new line left blank, which Helix removes.
+   * Workshop's own option, as Helix has none.
+   */
+  readonly keepIndentOnEscape: boolean;
 }
 
 export interface SmartTabConfig {
@@ -83,6 +88,7 @@ export const DEFAULT_OPTIONS: HelixOptions = {
   cursorShape: { normal: "block", select: "block", insert: "block" },
   jumpLabelAlphabet: "abcdefghijklmnopqrstuvwxyz",
   indentGuides: { render: false, skipLevels: 0 },
+  keepIndentOnEscape: false,
 };
 
 export type Severity = "info" | "error";
@@ -674,7 +680,7 @@ export class HelixEditor {
     if (this.mode === "normal") return;
     const wasInsert = this.mode === "insert";
     this.setMode("normal");
-    if (wasInsert) this.tryRestoreIndent();
+    if (wasInsert && !this.options.keepIndentOnEscape) this.tryRestoreIndent();
     if (this.restoreCursor) {
       const doc = this.doc;
       this.setSelection(

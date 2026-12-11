@@ -124,6 +124,8 @@ pub struct WeakSkill {
 /// What a run should write about.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Brief {
+    /// Standing notes from the learner for this pack, which hold on every run until changed.
+    pub notes: Option<String>,
     /// Short items the learner asked for a lesson on with "Teach me", which come first.
     pub lesson_requests: Vec<LessonRequest>,
     /// For each skill the run targets, how many lessons it has and how many items have none.
@@ -204,6 +206,74 @@ pub struct Turn {
     pub text: String,
 }
 
+/// A question the writer asks the learner, optionally with two to four short choices to pick
+/// from. Deserialises from either a plain string or `{"text": ..., "choices": [...]}`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct AskedQuestion {
+    pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+}
+
+impl AskedQuestion {
+    pub fn plain(text: impl Into<String>) -> Self {
+        Self {
+            text: text.into(),
+            choices: Vec::new(),
+        }
+    }
+
+    pub fn with_choices(text: impl Into<String>, choices: Vec<String>) -> Self {
+        Self {
+            text: text.into(),
+            choices: clean_choices(choices),
+        }
+    }
+}
+
+fn clean_choices(choices: Vec<String>) -> Vec<String> {
+    let mut cleaned = Vec::new();
+    for choice in choices {
+        let trimmed = choice.trim();
+        if !trimmed.is_empty() && !cleaned.iter().any(|existing: &String| existing == trimmed) {
+            cleaned.push(trimmed.to_owned());
+            if cleaned.len() == 4 {
+                break;
+            }
+        }
+    }
+    // A single choice isn't a choice; leave the learner with free text instead.
+    if cleaned.len() < 2 {
+        cleaned.clear();
+    }
+    cleaned
+}
+
+impl<'de> Deserialize<'de> for AskedQuestion {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Raw {
+            Text(String),
+            Object {
+                text: String,
+                #[serde(default)]
+                choices: Vec<String>,
+            },
+        }
+        Ok(match Raw::deserialize(deserializer)? {
+            Raw::Text(text) => Self {
+                text: text.trim().to_owned(),
+                choices: Vec::new(),
+            },
+            Raw::Object { text, choices } => Self {
+                text: text.trim().to_owned(),
+                choices: clean_choices(choices),
+            },
+        })
+    }
+}
+
 /// What a run did.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Report {
@@ -217,7 +287,7 @@ pub struct Report {
     /// Left out, with why: over the cap, or failing its check.
     pub dropped: Vec<Written>,
     /// Questions the writer asked the learner.
-    pub questions: Vec<String>,
+    pub questions: Vec<AskedQuestion>,
     /// Files the writer changed that it may not have, which were put back.
     pub put_back: Vec<String>,
 }
@@ -227,7 +297,7 @@ struct WriterReply {
     #[serde(default)]
     items: Vec<WriterItem>,
     #[serde(default)]
-    questions: Vec<String>,
+    questions: Vec<AskedQuestion>,
 }
 
 #[derive(Deserialize)]
@@ -294,7 +364,7 @@ pub async fn run<M: Models>(
     programs: &dyn Programs,
     brief: &Brief,
     limits: Limits,
-    ask: &(dyn Fn(&str) + Sync),
+    ask: &(dyn Fn(&AskedQuestion) + Sync),
 ) -> Result<Report> {
     if limits.max_items == 0 {
         bail!("the author's max_items is 0, so there's nothing for it to write");
@@ -312,10 +382,15 @@ pub async fn run<M: Models>(
         .write(&copy, &writer_prompt(&pack, brief, limits))
         .await?;
     let reply: WriterReply = json_in(&reply).unwrap_or_default();
-    for question in &reply.questions {
+    let questions: Vec<AskedQuestion> = reply
+        .questions
+        .into_iter()
+        .filter(|q| !q.text.is_empty())
+        .collect();
+    for question in &questions {
         ask(question);
     }
-    report.questions = reply.questions.clone();
+    report.questions = questions;
     let from_drafts: BTreeMap<String, String> = reply
         .items
         .iter()
@@ -1363,6 +1438,16 @@ fn writer_prompt(pack: &Pack, brief: &Brief, limits: Limits) -> String {
     {
         out.push_str("Give every lesson you write for a skill with topics the `topic` it teaches, such as `topic = \"skill.id/topic-id\"`, one topic a lesson.\n");
     }
+    if let Some(notes) = brief
+        .notes
+        .as_deref()
+        .map(str::trim)
+        .filter(|notes| !notes.is_empty())
+    {
+        out.push_str("\nGuidance from the learner for this pack (this holds for every run until they change it):\n");
+        out.push_str(notes);
+        out.push('\n');
+    }
     if !brief.lesson_requests.is_empty() {
         out.push_str("\nRequests for lessons come first. The learner tapped \"Teach me\" on these short items, which have no lesson yet. Write a lesson for them (one lesson can cover several related items) with 3 to 6 new short items, and link each requested item to it by adding `lesson` (and `segment`, counting from 1, where one segment covers it) in its front matter:\n");
         for req in &brief.lesson_requests {
@@ -1472,7 +1557,7 @@ fn writer_prompt(pack: &Pack, brief: &Brief, limits: Limits) -> String {
         }
     }
     out.push_str(&format!(
-        "\nWrite at most {} new items (a lesson together with its 3 to 6 new items counts as one towards this limit), addressing lesson requests first, then the weakest skills, the topics no lesson teaches yet and the kinds of mistake above, and harder problems where they found them too easy. Then reply with JSON: {{\"items\": [{{\"path\": the item's file, such as items/x.md or items/x/item.md, \"from_draft\": the draft's path, if you made it from one, or null}}], \"questions\": [questions for the learner, if any]}}",
+        "\nWrite at most {} new items (a lesson together with its 3 to 6 new items counts as one towards this limit), addressing lesson requests first, then the weakest skills, the topics no lesson teaches yet and the kinds of mistake above, and harder problems where they found them too easy. Then reply with JSON: {{\"items\": [{{\"path\": the item's file, such as items/x.md or items/x/item.md, \"from_draft\": the draft's path, if you made it from one, or null}}], \"questions\": [questions for the learner, if any; each is either a string or {{\"text\": question, \"choices\": [2 to 4 short choices]}} — offer choices where the answer is one of a few, so the learner can answer with a tap]}}",
         limits.max_items
     ));
     out

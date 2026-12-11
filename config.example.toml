@@ -73,6 +73,9 @@ format_automatically = true
 # search.wrap-around = true
 # cursor-shape = { normal = "block", insert = "block", select = "block" }
 # indent-guides = { render = false, skip-levels = 0 }
+# Workshop's own, which Helix doesn't have: keep the indentation of a new line left blank when
+# leaving insert mode, which Helix removes.
+# keep-indent-on-escape = false
 #
 # [editor.helix.keys.normal]
 # X = "extend_line_above"
@@ -97,8 +100,8 @@ weekly_minutes = 90
 desired_retention = 0.9
 
 # The author writes new items for your pack, for what you're weakest in and the mistakes you make
-# most, from `workshop author` or the app's top-up button. It needs a pack of your own, and never
-# pushes. See docs/author.md.
+# most, on a schedule while `workshop serve` runs, from the Author screen in the app, or from
+# `workshop author`. It needs a pack of your own, and never pushes. See docs/author.md.
 [author]
 # Writes items, with its tools kept to a copy of your pack. "opus" is always the newest Opus.
 writer = { provider = "claude", model = "opus" }
@@ -115,11 +118,17 @@ discussion_rounds = 2
 fix_rounds = 2
 # The longest a model may take over one turn.
 timeout_minutes = 20
-# To have the server run the author by itself, for each pack of your own: how often, as a number
-# of hours, days or weeks, such as "7d", and optionally the time of day, on this computer's clock,
-# to wait for, such as "02:00". Off unless set.
-# every = "7d"
-# after = "02:00"
+# Whether `workshop serve` runs the author by itself on its schedule. You can also pause and
+# resume scheduled runs from the app.
+scheduled = true
+# How often to check each pack of your own, as a number of hours, days or weeks (such as "1d" or
+# "7d"), and the time of day on this computer's clock to wait for (optional if you set `every`).
+every = "1d"
+after = "02:00"
+# Keep at least this many weeks' worth of untried items (at least 5) before a scheduled check
+# writes more, at the pace you've been starting new ones over the last 4 weeks. Set to 0 to turn
+# pacing off so every scheduled check runs.
+pace_weeks = 2
 
 # Snippets you can insert by saying "snippet <name>", or from the snippet menu.
 # [[snippets]]

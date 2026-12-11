@@ -164,6 +164,10 @@ const OPTIONS: Record<
     set: (e, v) =>
       setOption(e, "indentGuides", { ...e.options.indentGuides, skipLevels: parseNumber(v) }),
   },
+  "keep-indent-on-escape": {
+    get: (e) => e.options.keepIndentOnEscape,
+    set: (e, v) => setOption(e, "keepIndentOnEscape", parseBool(v)),
+  },
 };
 
 function setOption<K extends keyof HelixOptions>(

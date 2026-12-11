@@ -6,18 +6,20 @@ use axum::extract::State;
 use serde::{Deserialize, Serialize};
 use workshop_toolchain::toolchain::Toolchain;
 
-use super::error::ApiResult;
+use super::error::{ApiResult, bad_request};
 use super::lsp::file_uri;
 use super::settings::{ModelsState, models_state, syntax_theme, theme_css};
 use super::speech::speech_state;
 use super::state::Shared;
 use crate::config::Snippet;
 use crate::models;
-use crate::workspace::UiState;
+use crate::workspace::{SavedQuestionChange, UiState};
 
 #[derive(Serialize)]
 pub(super) struct Bootstrap {
     state: UiState,
+    /// Questions saved to ask a coach again.
+    saved_questions: Vec<String>,
     language: LanguageInfo,
     snippets: Vec<Snippet>,
     models: ModelsState,
@@ -84,6 +86,7 @@ pub(super) async fn bootstrap(State(app): State<Shared>) -> ApiResult<Bootstrap>
         .is_some_and(|p| toolchain.find_program(p).is_some());
     Ok(Json(Bootstrap {
         state: app.workspace.load_ui_state()?,
+        saved_questions: app.workspace.load_saved_questions()?,
         language: LanguageInfo {
             id: app.settings().language,
             name: language.name.clone(),
@@ -133,6 +136,32 @@ pub(super) async fn save_state(
 ) -> ApiResult<()> {
     app.workspace.save_ui_state(&state)?;
     Ok(Json(()))
+}
+
+#[derive(Deserialize)]
+pub(super) struct SavedQuestionBody {
+    text: String,
+}
+
+pub(super) async fn save_question(
+    State(app): State<Shared>,
+    Json(body): Json<SavedQuestionBody>,
+) -> ApiResult<Vec<String>> {
+    if body.text.trim().is_empty() {
+        return Err(bad_request("A saved question can't be empty."));
+    }
+    Ok(Json(app.workspace.change_saved_questions(
+        SavedQuestionChange::Add(body.text),
+    )?))
+}
+
+pub(super) async fn forget_question(
+    State(app): State<Shared>,
+    Json(body): Json<SavedQuestionBody>,
+) -> ApiResult<Vec<String>> {
+    Ok(Json(app.workspace.change_saved_questions(
+        SavedQuestionChange::Remove(body.text),
+    )?))
 }
 
 #[derive(Deserialize)]

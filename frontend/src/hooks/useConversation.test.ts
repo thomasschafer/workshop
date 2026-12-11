@@ -83,7 +83,12 @@ vi.mock("../api", async (importOriginal) => {
 
 import { type Ask, type Conversation, useConversation } from "./useConversation";
 
-function mount(storageKey: string | null, ask: Ask, onReply?: () => void) {
+function mount(
+  storageKey: string | null,
+  ask: Ask,
+  onReply?: () => void,
+  code?: () => string | null,
+) {
   hookState.slots = [];
   hookState.effects = [];
   hookState.pendingEffects = [];
@@ -95,7 +100,7 @@ function mount(storageKey: string | null, ask: Ask, onReply?: () => void) {
   const render = () => {
     hookState.cursor = 0;
     hookState.effectCursor = 0;
-    result = useConversation(currentKey, currentAsk, "Nothing open.", currentOnReply);
+    result = useConversation(currentKey, currentAsk, "Nothing open.", currentOnReply, code);
     const pending = hookState.pendingEffects.splice(0);
     for (const i of pending) {
       const entry = hookState.effects[i];
@@ -285,6 +290,45 @@ describe("useConversation cancellation", () => {
     expect(hook.current.turns).toEqual([
       { speaker: "user", text: "Give me a hint" },
       { speaker: "coach", text: "Here is a hint." },
+    ]);
+    hook.unmount();
+  });
+});
+
+describe("useConversation code", () => {
+  beforeEach(() => {
+    const store = new Map<string, string>();
+    vi.stubGlobal("localStorage", {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => store.set(key, value),
+      removeItem: (key: string) => store.delete(key),
+    });
+    vi.stubGlobal("document", Object.assign(new EventTarget(), { visibilityState: "visible" }));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("keeps the code as it was with each message, so the coach can see what changed", async () => {
+    let code = "import Lazy";
+    const asked: Turn[][] = [];
+    const hook = mount(
+      "conv:code",
+      async (turns) => {
+        asked.push(turns);
+        return { text: "ok" };
+      },
+      undefined,
+      () => code,
+    );
+    await hook.current.send("Why does it fail?");
+    code = "import Strict";
+    await hook.current.send("It still runs");
+    expect(asked.at(-1)).toEqual([
+      { speaker: "user", text: "Why does it fail?", code: "import Lazy" },
+      { speaker: "coach", text: "ok" },
+      { speaker: "user", text: "It still runs", code: "import Strict" },
     ]);
     hook.unmount();
   });

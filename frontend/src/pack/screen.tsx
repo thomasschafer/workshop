@@ -2,23 +2,47 @@ import { useEffect, useState } from "preact/hooks";
 import { errorMessage } from "../errors";
 import { Loading, Page } from "../progress/page";
 import { packApi } from "./api";
-import { Author } from "./author";
 import { FlaggedCards } from "./flagged";
 import { ImportForm } from "./import";
 import "./pack.css";
-import type { PackShown } from "./types";
+import { authorHomeSummary } from "./status";
+import type { AuthorStatus, PackShown } from "./types";
 
 /**
- * The packs: the author, which tops them up, items flagged as wrong, questions waiting as drafts,
- * and adding more.
+ * The packs: link to the author screen, items flagged as wrong, questions waiting as drafts, and
+ * adding more.
  */
-export function PackScreen({ onHome }: { onHome: () => void }) {
+export function PackScreen({
+  onHome,
+  onOpenAuthor,
+}: {
+  onHome: () => void;
+  onOpenAuthor: () => void;
+}) {
   const [packs, setPacks] = useState<PackShown[] | null>(null);
+  const [author, setAuthor] = useState<AuthorStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
+    let cancelled = false;
     setError(null);
-    packApi.packs().then(setPacks, (e: unknown) => setError(errorMessage(e)));
+    packApi.packs().then(
+      (loaded) => {
+        if (!cancelled) setPacks(loaded);
+      },
+      (e: unknown) => {
+        if (!cancelled) setError(errorMessage(e));
+      },
+    );
+    packApi.author().then(
+      (status) => {
+        if (!cancelled) setAuthor(status);
+      },
+      () => {},
+    );
+    return () => {
+      cancelled = true;
+    };
   }, [attempt]);
   const drafts = packs?.flatMap((pack) => pack.drafts) ?? [];
   return (
@@ -27,7 +51,12 @@ export function PackScreen({ onHome }: { onHome: () => void }) {
         <h2 id="author-heading" class="tracks-heading">
           Author
         </h2>
-        <Author onChanged={() => setAttempt((n) => n + 1)} />
+        <button type="button" class="home-link" onClick={onOpenAuthor}>
+          <span class="home-link-name">Author</span>
+          <span class="home-link-summary">
+            {author ? authorHomeSummary(author) : "Status, questions, notes and run history"}
+          </span>
+        </button>
       </section>
       <FlaggedCards />
       {packs === null ? (

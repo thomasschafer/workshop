@@ -46,11 +46,14 @@ export interface HelixConfigJson {
     select?: "block" | "bar" | "underline" | "hidden";
   };
   "indent-guides"?: { render?: boolean; "skip-levels"?: number };
+  "keep-indent-on-escape"?: boolean;
   keys?: unknown;
 }
 
 export interface Bootstrap {
   state: UiState;
+  /** Questions saved to ask a coach again, oldest first. */
+  saved_questions: string[];
   language: {
     id: string;
     name: string;
@@ -406,6 +409,8 @@ export interface Exchange {
 export interface Turn {
   speaker: "user" | "coach";
   text: string;
+  /** The learner's code as it was when they sent this message, so the coach sees what changed. */
+  code?: string;
 }
 
 export interface Check {
@@ -847,9 +852,14 @@ export const api = {
   /** Checks the server can be reached; any answer from it will do. */
   ping: () => request<null>("GET", "/ping", undefined, { timeoutMs: 3_000 }),
   bootstrap: (options?: RequestOptions) =>
-    request<Bootstrap>("GET", "/bootstrap", undefined, { timeoutMs: 4_000, ...options }),
+    request<Bootstrap>("GET", "/bootstrap", undefined, { timeoutMs: 4_000, ...options }).then(
+      // A reply the service worker cached from an earlier version has no saved questions.
+      (boot) => ({ ...boot, saved_questions: boot.saved_questions ?? [] }),
+    ),
   saveState: (state: UiState, keepalive = false) =>
     request<null>("PUT", "/state", state, { keepalive }),
+  saveQuestion: (text: string) => request<string[]>("POST", "/saved-questions", { text }),
+  forgetQuestion: (text: string) => request<string[]>("DELETE", "/saved-questions", { text }),
   doctor: () => request<Check[]>("GET", "/doctor", undefined, { timeoutMs: 15_000 }),
   setModels: (settings: ModelSettings) => request<ModelsState>("PUT", "/models", settings),
   setup: () => request<SetupState>("GET", "/setup"),

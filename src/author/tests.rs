@@ -157,9 +157,17 @@ async fn adds_what_both_agree_on_and_queues_the_rest() {
     );
 
     let notifier = Arc::new(workshop_push::Notifier::load(&s.paths.data_dir).unwrap());
-    let last = run(&s.config, &s.paths, &s.learning, &s.desk, notifier, None)
-        .await
-        .unwrap();
+    let last = run(
+        &s.config,
+        &s.paths,
+        &s.learning,
+        &s.desk,
+        notifier,
+        None,
+        RunTrigger::Command,
+    )
+    .await
+    .unwrap();
     assert_eq!(last.error, None, "{last:#?}");
     let report = last.report.as_ref().unwrap();
     assert_eq!(report.accepted.len(), 1, "{report:#?}");
@@ -233,7 +241,15 @@ async fn adds_what_both_agree_on_and_queues_the_rest() {
     );
     let questions = s.desk.questions().unwrap();
     assert_eq!(questions[0].text, "Shall I write more about dice?");
-    assert_eq!(s.desk.last_run().unwrap(), Some(last.clone()));
+    let history = s.desk.history().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0].pack.as_deref(), Some("sample"));
+    assert_eq!(history[0].trigger, Some(RunTrigger::Command));
+    assert_eq!(history[0].added.len(), 1);
+    assert_eq!(history[0].added[0].path, "items/author/pips.md");
+    assert_eq!(history[0].queued.len(), 1);
+    assert_eq!(history[0].commit, last.commit);
+    assert!(!s.paths.data_dir.join("author/last-run.json").exists());
     assert!(summary(&last).contains("Waiting for your approval in the app:"));
 
     // Approved in the app, it's checked again, added and committed.
@@ -252,13 +268,25 @@ async fn adds_what_both_agree_on_and_queues_the_rest() {
     s.desk.answer(&questions[0].id, "Yes, harder ones").unwrap();
     write(&claude.join("reply-2"), &claude_result("{\"items\": []}"));
     let notifier = Arc::new(workshop_push::Notifier::load(&s.paths.data_dir).unwrap());
-    let next = run(&s.config, &s.paths, &s.learning, &s.desk, notifier, None)
-        .await
-        .unwrap();
+    let next = run(
+        &s.config,
+        &s.paths,
+        &s.learning,
+        &s.desk,
+        notifier,
+        None,
+        RunTrigger::App,
+    )
+    .await
+    .unwrap();
     assert_eq!(next.error, None);
     let prompt = std::fs::read_to_string(claude.join("prompt-2")).unwrap();
     assert!(prompt.contains("A: Yes, harder ones"), "{prompt}");
     assert!(s.desk.questions().unwrap()[0].told);
+    let history = s.desk.history().unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[0].trigger, Some(RunTrigger::App));
+    assert_eq!(history[1].trigger, Some(RunTrigger::Command));
 }
 
 #[tokio::test]
@@ -297,9 +325,17 @@ async fn reviews_with_the_writers_own_provider_in_a_call_of_its_own() {
     );
 
     let notifier = Arc::new(workshop_push::Notifier::load(&s.paths.data_dir).unwrap());
-    let last = run(&s.config, &s.paths, &s.learning, &s.desk, notifier, None)
-        .await
-        .unwrap();
+    let last = run(
+        &s.config,
+        &s.paths,
+        &s.learning,
+        &s.desk,
+        notifier,
+        None,
+        RunTrigger::Command,
+    )
+    .await
+    .unwrap();
     assert_eq!(last.error, None, "{last:#?}");
     assert_eq!(last.report.as_ref().unwrap().accepted.len(), 1);
     // The reviewer ran apart from the writer, with no tools, and solved the item blind.
@@ -351,9 +387,17 @@ async fn reviews_with_antigravity_in_a_directory_of_each_calls_own() {
     );
 
     let notifier = Arc::new(workshop_push::Notifier::load(&s.paths.data_dir).unwrap());
-    let last = run(&s.config, &s.paths, &s.learning, &s.desk, notifier, None)
-        .await
-        .unwrap();
+    let last = run(
+        &s.config,
+        &s.paths,
+        &s.learning,
+        &s.desk,
+        notifier,
+        None,
+        RunTrigger::Command,
+    )
+    .await
+    .unwrap();
     assert_eq!(last.error, None, "{last:#?}");
     assert_eq!(last.report.as_ref().unwrap().accepted.len(), 1);
     let args = std::fs::read_to_string(reviewer.join("args-0")).unwrap();
@@ -382,18 +426,34 @@ async fn refuses_to_run_without_a_pack_of_ones_own() {
     let notifier = || Arc::new(workshop_push::Notifier::load(&s.paths.data_dir).unwrap());
     let mut sample = s.config.clone();
     sample.learning.packs.clear();
-    let last = run(&sample, &s.paths, &s.learning, &s.desk, notifier(), None)
-        .await
-        .unwrap();
+    let last = run(
+        &sample,
+        &s.paths,
+        &s.learning,
+        &s.desk,
+        notifier(),
+        None,
+        RunTrigger::Command,
+    )
+    .await
+    .unwrap();
     assert!(last.error.unwrap().contains("pack of your own"));
 
     // Only one run at a time.
     let _held = s.desk.try_lock().unwrap().unwrap();
     assert!(s.desk.try_lock().unwrap().is_none());
     assert!(
-        run(&s.config, &s.paths, &s.learning, &s.desk, notifier(), None)
-            .await
-            .is_err()
+        run(
+            &s.config,
+            &s.paths,
+            &s.learning,
+            &s.desk,
+            notifier(),
+            None,
+            RunTrigger::Command,
+        )
+        .await
+        .is_err()
     );
 }
 
@@ -401,7 +461,7 @@ async fn refuses_to_run_without_a_pack_of_ones_own() {
 fn tells_devices_about_a_question() {
     let message = notification("Harder sums?");
     assert_eq!(message.title, "A question from the author");
-    assert_eq!(message.url, "/pack");
+    assert_eq!(message.url, "/author");
 }
 
 #[tokio::test]
@@ -433,14 +493,18 @@ async fn runs_on_its_schedule_for_each_pack_keeping_when_it_last_ran() {
         notifier: notifier.clone(),
         running: &running,
     };
-    // Off unless it's set.
+    // Off when scheduled = false.
+    let mut off = s.config.clone();
+    off.author.scheduled = false;
     assert_eq!(
-        scheduler(&s.config, &s.desk).look(now).await.unwrap(),
+        scheduler(&off, &s.desk).look(now).await.unwrap(),
         Looked::Off
     );
 
     let mut config = s.config.clone();
-    config.author.every = Some("7d".parse().unwrap());
+    config.author.every = "7d".parse().unwrap();
+    config.author.after = None;
+    config.author.pace_weeks = 0;
     let scheduled = scheduler(&config, &s.desk);
     // Nothing has run, so it's due now.
     assert_eq!(
@@ -449,7 +513,11 @@ async fn runs_on_its_schedule_for_each_pack_keeping_when_it_last_ran() {
     );
     assert_eq!(calls(), 1);
     assert!(!running.load(Ordering::SeqCst));
-    assert!(s.desk.last_run().unwrap().unwrap().error.is_none());
+    assert!(s.desk.history().unwrap()[0].error.is_none());
+    assert_eq!(
+        s.desk.history().unwrap()[0].trigger,
+        Some(RunTrigger::Scheduled)
+    );
 
     // Not again until a week later, even from a scheduler started afresh, as after a restart.
     let desk = Desk::new(&s.paths.data_dir);
@@ -513,7 +581,7 @@ fn asks_for_harder_problems_in_the_skills_whose_problems_were_found_too_easy() {
     // Work in a codebase counts as a problem.
     assert!(record(attempt("4", "sample/word-counts", Rating::Easy)));
     let pack = Pack::load(&s.pack).unwrap();
-    let brief = brief(&s.learning, &pack, &[], now).unwrap();
+    let brief = brief(&s.learning, &pack, None, &[], now).unwrap();
     let graphs = &brief.too_easy[0];
     assert_eq!(graphs.skill, "algorithms.graphs");
     assert_eq!(graphs.level, 4);
@@ -579,7 +647,7 @@ fn asks_for_harder_variants_of_items_with_a_fixed_answer_retired_as_too_easy() {
     };
     s.learning.sync(&request, clock).unwrap();
     let pack = Pack::load(&s.pack).unwrap();
-    let brief = brief(&s.learning, &pack, &[], now).unwrap();
+    let brief = brief(&s.learning, &pack, None, &[], now).unwrap();
     // They're no coding problems, so they're asked for apart from those, and don't change how
     // hard a skill's problems should be.
     assert!(brief.too_easy.is_empty(), "{:?}", brief.too_easy);
@@ -760,7 +828,7 @@ fn tells_the_writer_the_topics_no_lesson_teaches_yet() {
         .unwrap();
     let pack = Pack::load(&s.pack).unwrap();
     assert!(pack.problems.is_empty(), "{:?}", pack.problems);
-    let b = brief(&s.learning, &pack, &[], now).unwrap();
+    let b = brief(&s.learning, &pack, None, &[], now).unwrap();
     let coverage = b
         .skill_coverage
         .iter()
@@ -805,7 +873,7 @@ async fn writes_lesson_links_requested_item_and_answers_and_drops_requests() {
         )
         .unwrap();
     let pack = Pack::load(&s.pack).unwrap();
-    let b = brief(&s.learning, &pack, &[], now).unwrap();
+    let b = brief(&s.learning, &pack, None, &[], now).unwrap();
     assert_eq!(b.lesson_requests.len(), 1);
     assert_eq!(b.lesson_requests[0].id, "hash-table-lookups");
     assert!(b.lesson_requests[0].prompt.contains("hash table"));
@@ -859,9 +927,17 @@ async fn writes_lesson_links_requested_item_and_answers_and_drops_requests() {
     );
 
     let notifier = Arc::new(workshop_push::Notifier::load(&s.paths.data_dir).unwrap());
-    let last = run(&s.config, &s.paths, &s.learning, &s.desk, notifier, None)
-        .await
-        .unwrap();
+    let last = run(
+        &s.config,
+        &s.paths,
+        &s.learning,
+        &s.desk,
+        notifier,
+        None,
+        RunTrigger::Command,
+    )
+    .await
+    .unwrap();
     assert_eq!(last.error, None, "{last:#?}");
     let report = last.report.as_ref().unwrap();
     assert_eq!(report.accepted.len(), 4, "{report:#?}");
@@ -996,9 +1072,17 @@ async fn approving_a_queued_lesson_adds_its_items_and_links() {
     );
 
     let notifier = Arc::new(workshop_push::Notifier::load(&s.paths.data_dir).unwrap());
-    let last = run(&s.config, &s.paths, &s.learning, &s.desk, notifier, None)
-        .await
-        .unwrap();
+    let last = run(
+        &s.config,
+        &s.paths,
+        &s.learning,
+        &s.desk,
+        notifier,
+        None,
+        RunTrigger::Command,
+    )
+    .await
+    .unwrap();
     assert_eq!(last.error, None, "{last:#?}");
     let report = last.report.as_ref().unwrap();
     assert!(report.accepted.is_empty(), "{report:#?}");
@@ -1048,4 +1132,638 @@ async fn approving_a_queued_lesson_adds_its_items_and_links() {
         .await
         .unwrap();
     assert_eq!(status.trim(), "");
+}
+
+/// Writes a minimal pack with custom manifest and numbered cards.
+fn write_small_pack(dir: &Path, manifest: &str, items: &[(&str, &str)]) {
+    write(&dir.join("pack.toml"), manifest);
+    for (rel, body) in items {
+        write(&dir.join(rel), body);
+    }
+}
+
+#[test]
+fn pacing_counts_untried_items_and_28_day_pace_with_goals_and_tracks() {
+    let dir = tempfile::tempdir().unwrap();
+    let pack_dir = dir.path().join("pack");
+    let manifest = r#"
+id = "study"
+name = "Study"
+
+[[skills]]
+id = "graphs"
+name = "Graphs"
+
+[[skills]]
+id = "bonus"
+name = "Bonus"
+
+[[tracks]]
+id = "drills"
+name = "Drills"
+continue = false
+
+[[goals]]
+id = "core"
+name = "Core"
+skills = ["graphs"]
+"#;
+    let mut items: Vec<(String, String)> = Vec::new();
+    for i in 1..=18 {
+        items.push((
+            format!("items/cards/g-{i:02}.md"),
+            format!(
+                "+++\nkind = \"card\"\nskills = [\"graphs\"]\n+++\nQ{i}?\n\n## Answer\n\nA{i}.\n"
+            ),
+        ));
+    }
+    // Outside any goal: excluded when the pack has goals.
+    for i in 1..=3 {
+        items.push((
+            format!("items/cards/b-{i}.md"),
+            format!(
+                "+++\nkind = \"card\"\nskills = [\"bonus\"]\n+++\nB{i}?\n\n## Answer\n\nB{i}.\n"
+            ),
+        ));
+    }
+    // In a `continue = false` track with a goal skill: still counts towards pacing.
+    for i in 1..=2 {
+        items.push((
+            format!("items/cards/d-{i}.md"),
+            format!("+++\nkind = \"card\"\nskills = [\"graphs\"]\ntrack = \"drills\"\n+++\nD{i}?\n\n## Answer\n\nD{i}.\n"),
+        ));
+    }
+    // A lesson: always excluded.
+    items.push((
+        "items/lessons/graph-basics/item.md".to_owned(),
+        "+++\nkind = \"lesson\"\ntitle = \"Graph basics\"\nskills = [\"graphs\"]\n[[sources]]\ntitle = \"Intro\"\nurl = \"https://example.com/graphs\"\n+++\nSummary.\n\n## Basics\n\nNodes and edges.\n\n## Explain\n\nWhat is a graph?\n\n## Explain answer\n\nNodes and edges.\n".to_owned(),
+    ));
+    let refs: Vec<(&str, &str)> = items
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_str()))
+        .collect();
+    write_small_pack(&pack_dir, manifest, &refs);
+
+    let config = Config::parse(&format!(
+        "[learning]\npacks = [{:?}]\n",
+        pack_dir.display().to_string()
+    ))
+    .unwrap();
+    let learning = Learning::open(&config.learning, &dir.path().join("data")).unwrap();
+    let pack = Pack::load(&pack_dir).unwrap();
+    let day = workshop_learning::schedule::DAY_MS;
+    let now = 1_800_000_000_000;
+
+    // Nothing attempted yet: 20 counting items, pace 0, threshold min 5.
+    let initial = pacing(&learning, &pack, 2, now).unwrap();
+    assert_eq!(initial.total, 20);
+    assert_eq!(initial.untried, 20);
+    assert_eq!(initial.started_last_28_days, 0);
+    assert_eq!(initial.pace, 0.0);
+    assert_eq!(initial.threshold, 5);
+    assert_eq!(initial.weeks_left, None);
+    assert!(!initial.running_low);
+
+    // Flag one untried item and retire another: neither is untried.
+    learning
+        .store()
+        .record_flags(&[workshop_learning::FlagChange {
+            id: "flag-item-01".to_owned(),
+            item: "study/g-01".to_owned(),
+            at: now - day,
+            flagged: true,
+            note: Some("typo".to_owned()),
+        }])
+        .unwrap();
+    learning
+        .store()
+        .record_retirements(&[workshop_learning::RetirementChange {
+            id: "retire-item-02".to_owned(),
+            item: "study/g-02".to_owned(),
+            at: now - day,
+            retired: true,
+        }])
+        .unwrap();
+
+    // Attempts:
+    // - g-03 first attempted 35 days ago, then reviewed 2 days ago: does NOT count in 28d pace.
+    // - g-04..=g-13 (10 items) + d-1 (in `continue = false` track, 1 item) = 11 items first
+    //   attempted within the last 28 days (g-04 attempted twice).
+    // - b-1 (outside goal) attempted within 28d: does NOT count.
+    let mut attempts = vec![
+        workshop_learning::Attempt {
+            id: "attempt-old-01".to_owned(),
+            item: "study/g-03".to_owned(),
+            answered_at: now - 35 * day,
+            duration_ms: 1000,
+            rating: workshop_learning::Rating::Good,
+            response: None,
+            seed: None,
+        },
+        workshop_learning::Attempt {
+            id: "attempt-old-review".to_owned(),
+            item: "study/g-03".to_owned(),
+            answered_at: now - 2 * day,
+            duration_ms: 1000,
+            rating: workshop_learning::Rating::Good,
+            response: None,
+            seed: None,
+        },
+        workshop_learning::Attempt {
+            id: "attempt-bonus-01".to_owned(),
+            item: "study/b-1".to_owned(),
+            answered_at: now - day,
+            duration_ms: 1000,
+            rating: workshop_learning::Rating::Good,
+            response: None,
+            seed: None,
+        },
+        workshop_learning::Attempt {
+            id: "attempt-drill-01".to_owned(),
+            item: "study/d-1".to_owned(),
+            answered_at: now - day,
+            duration_ms: 1000,
+            rating: workshop_learning::Rating::Good,
+            response: None,
+            seed: None,
+        },
+    ];
+    for i in 4..=13 {
+        attempts.push(workshop_learning::Attempt {
+            id: format!("attempt-recent-{i:02}"),
+            item: format!("study/g-{i:02}"),
+            answered_at: now - i64::from(i) * day,
+            duration_ms: 1000,
+            rating: workshop_learning::Rating::Good,
+            response: None,
+            seed: None,
+        });
+    }
+    attempts.push(workshop_learning::Attempt {
+        id: "attempt-recent-04-again".to_owned(),
+        item: "study/g-04".to_owned(),
+        answered_at: now - day,
+        duration_ms: 1000,
+        rating: workshop_learning::Rating::Good,
+        response: None,
+        seed: None,
+    });
+    learning.store().record(&attempts, now).unwrap();
+
+    // Remaining untried: g-14..=g-18 (5 items) + d-2 (1 item) = 6 items.
+    // Pace: 11 / 4 = 2.75/week -> ceil(2 * 2.75) = 6 -> 6 is NOT fewer than 6.
+    let mid = pacing(&learning, &pack, 2, now).unwrap();
+    assert_eq!(mid.untried, 6);
+    assert_eq!(mid.started_last_28_days, 11);
+    assert_eq!(mid.pace, 2.75);
+    assert_eq!(mid.threshold, 6);
+    assert!(!mid.running_low);
+    assert!((mid.weeks_left.unwrap() - (6.0 / 2.75)).abs() < 1e-9);
+
+    // Attempt g-14 too -> 5 untried, 12 started (pace 3.0, threshold 6) -> running low!
+    learning
+        .store()
+        .record(
+            &[workshop_learning::Attempt {
+                id: "attempt-recent-14".to_owned(),
+                item: "study/g-14".to_owned(),
+                answered_at: now - day,
+                duration_ms: 1000,
+                rating: workshop_learning::Rating::Good,
+                response: None,
+                seed: None,
+            }],
+            now,
+        )
+        .unwrap();
+    let low = pacing(&learning, &pack, 2, now).unwrap();
+    assert_eq!(low.untried, 5);
+    assert_eq!(low.started_last_28_days, 12);
+    assert_eq!(low.pace, 3.0);
+    assert_eq!(low.threshold, 6);
+    assert!(low.running_low);
+
+    // pace_weeks = 0 turns pacing off: always running_low, threshold 0.
+    let off = pacing(&learning, &pack, 0, now).unwrap();
+    assert_eq!(off.threshold, 0);
+    assert!(off.running_low);
+
+    // A pack whose items are all in a `continue = false` track (with its own goal) counts them
+    // instead of always looking empty and running low.
+    let side_dir = dir.path().join("side");
+    let side_manifest = "id = \"side\"\nname = \"Side\"\n[[skills]]\nid = \"s\"\nname = \"S\"\n[[tracks]]\nid = \"side-track\"\nname = \"Side track\"\ncontinue = false\n[[goals]]\nid = \"side-goal\"\nname = \"Side goal\"\nskills = [\"s\"]\n";
+    let side_items: Vec<(String, String)> = (1..=6)
+        .map(|i| {
+            (
+                format!("items/s-{i}.md"),
+                format!("+++\nkind = \"card\"\nskills = [\"s\"]\ntrack = \"side-track\"\n+++\nS{i}?\n\n## Answer\n\nA{i}.\n"),
+            )
+        })
+        .collect();
+    let side_refs: Vec<(&str, &str)> = side_items
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_str()))
+        .collect();
+    write_small_pack(&side_dir, side_manifest, &side_refs);
+    let side_pack = Pack::load(&side_dir).unwrap();
+    let side_pacing = pacing(&learning, &side_pack, 2, now).unwrap();
+    assert_eq!(side_pacing.total, 6);
+    assert_eq!(side_pacing.untried, 6);
+    assert_eq!(side_pacing.threshold, 5);
+    assert!(!side_pacing.running_low);
+
+    // Minimum of 5: even with 0 pace, 4 untried is running low while 5 is not.
+    let small_dir = dir.path().join("small");
+    let small_manifest = "id = \"small\"\nname = \"Small\"\n[[skills]]\nid = \"a\"\nname = \"A\"\n[[skills]]\nid = \"b\"\nname = \"B\"\n[[tracks]]\nid = \"drills\"\nname = \"Drills\"\ncontinue = false\n";
+    write_small_pack(
+        &small_dir,
+        small_manifest,
+        &[
+            (
+                "items/c1.md",
+                "+++\nkind = \"card\"\nskills = [\"a\"]\n+++\n1?\n\n## Answer\n\n1.\n",
+            ),
+            (
+                "items/c2.md",
+                "+++\nkind = \"card\"\nskills = [\"a\"]\n+++\n2?\n\n## Answer\n\n2.\n",
+            ),
+            (
+                "items/c3.md",
+                "+++\nkind = \"card\"\nskills = [\"b\"]\n+++\n3?\n\n## Answer\n\n3.\n",
+            ),
+            (
+                "items/c4.md",
+                "+++\nkind = \"card\"\nskills = [\"b\"]\n+++\n4?\n\n## Answer\n\n4.\n",
+            ),
+            (
+                "items/d1.md",
+                "+++\nkind = \"card\"\nskills = [\"a\"]\ntrack = \"drills\"\n+++\nD?\n\n## Answer\n\nD.\n",
+            ),
+        ],
+    );
+    let small_pack = Pack::load(&small_dir).unwrap();
+    // No goals: every non-lesson item counts, including `drills` (5 untried -> not low).
+    let at_min = pacing(&learning, &small_pack, 2, now).unwrap();
+    assert_eq!(at_min.total, 5);
+    assert_eq!(at_min.untried, 5);
+    assert_eq!(at_min.threshold, 5);
+    assert!(!at_min.running_low);
+
+    // Attempt one of them 40 days ago (so pace stays 0) -> 4 untried < 5 -> running low.
+    learning
+        .store()
+        .record(
+            &[workshop_learning::Attempt {
+                id: "small-old".to_owned(),
+                item: "small/c1".to_owned(),
+                answered_at: now - 40 * day,
+                duration_ms: 1000,
+                rating: workshop_learning::Rating::Good,
+                response: None,
+                seed: None,
+            }],
+            now,
+        )
+        .unwrap();
+    let below_min = pacing(&learning, &small_pack, 2, now).unwrap();
+    assert_eq!(below_min.untried, 4);
+    assert_eq!(below_min.pace, 0.0);
+    assert_eq!(below_min.threshold, 5);
+    assert!(below_min.running_low);
+}
+
+#[tokio::test]
+async fn scheduler_skips_well_stocked_packs_and_respects_pause() {
+    use std::sync::atomic::AtomicBool;
+
+    use schedule::{Looked, Scheduler};
+
+    let s = setup();
+    let claude = s.root.join("claude");
+    write(
+        &claude.join("reply"),
+        &claude_result("Nothing to add.\n{\"items\": [], \"questions\": []}"),
+    );
+    let calls = || {
+        std::fs::read_to_string(claude.join("count"))
+            .map_or(0, |count| count.trim().parse::<u32>().unwrap())
+    };
+    let notifier = Arc::new(workshop_push::Notifier::load(&s.paths.data_dir).unwrap());
+    let running = AtomicBool::new(false);
+    let day = 24 * 60 * 60 * 1000;
+    let now = 1_800_000_000_000;
+
+    let mut config = s.config.clone();
+    config.author.every = "1d".parse().unwrap();
+    config.author.after = None;
+    config.author.pace_weeks = 2;
+
+    let scheduler = |cfg, desk| Scheduler {
+        config: cfg,
+        paths: &s.paths,
+        learning: &s.learning,
+        desk,
+        notifier: notifier.clone(),
+        running: &running,
+    };
+
+    // The sample pack has plenty of untried items: scheduled check skips it, calls no model,
+    // and still counts it as checked until the next scheduled time.
+    assert_eq!(
+        scheduler(&config, &s.desk).look(now).await.unwrap(),
+        Looked::Ran(Vec::new())
+    );
+    assert_eq!(calls(), 0);
+    assert!(s.desk.history().unwrap().is_empty());
+    assert_eq!(
+        schedule::next_scheduled(&config, &s.desk, now + 60_000).unwrap(),
+        Some(now + day)
+    );
+    assert!(matches!(
+        scheduler(&config, &s.desk)
+            .look(now + 60_000)
+            .await
+            .unwrap(),
+        Looked::Wait(_)
+    ));
+
+    // Pause survives restarts and stops scheduled runs even when pacing is off.
+    let mut unpaced = config.clone();
+    unpaced.author.pace_weeks = 0;
+    s.desk.set_paused(true).unwrap();
+    let restarted = Desk::new(&s.paths.data_dir);
+    assert!(restarted.is_paused().unwrap());
+    assert_eq!(
+        scheduler(&unpaced, &restarted)
+            .look(now + day)
+            .await
+            .unwrap(),
+        Looked::Paused
+    );
+    assert_eq!(calls(), 0);
+
+    // Top up / CLI still runs while paused.
+    let manual = run(
+        &unpaced,
+        &s.paths,
+        &s.learning,
+        &restarted,
+        notifier.clone(),
+        None,
+        RunTrigger::App,
+    )
+    .await
+    .unwrap();
+    assert_eq!(manual.error, None);
+    assert_eq!(calls(), 1);
+
+    // Resuming allows the next scheduled run to fire once due.
+    restarted.set_paused(false).unwrap();
+    assert!(!Desk::new(&s.paths.data_dir).is_paused().unwrap());
+    assert_eq!(
+        scheduler(&unpaced, &restarted)
+            .look(now + 3 * day)
+            .await
+            .unwrap(),
+        Looked::Ran(vec!["sample".to_owned()])
+    );
+    assert_eq!(calls(), 2);
+}
+
+#[test]
+fn history_migrates_legacy_last_run_and_keeps_newest_50() {
+    let dir = tempfile::tempdir().unwrap();
+    let desk = Desk::new(dir.path());
+    let author_dir = dir.path().join("author");
+    std::fs::create_dir_all(&author_dir).unwrap();
+    let legacy_path = author_dir.join("last-run.json");
+    // Legacy format had questions as plain strings.
+    std::fs::write(
+        &legacy_path,
+        serde_json::json!({
+            "started_at": 1000,
+            "finished_at": 2000,
+            "report": {
+                "accepted": [{
+                    "path": "items/a.md",
+                    "id": "a",
+                    "label": "Item A",
+                    "skills": ["s"],
+                    "files": { "items/a.md": "text" },
+                    "from_draft": null,
+                    "transcript": [],
+                    "reason": null
+                }],
+                "linked": [],
+                "queued": [],
+                "dropped": [{
+                    "path": "items/b.md",
+                    "id": "b",
+                    "label": "Item B",
+                    "skills": ["s"],
+                    "files": {},
+                    "from_draft": null,
+                    "transcript": [],
+                    "reason": "over cap"
+                }],
+                "questions": ["Old question?"],
+                "put_back": []
+            },
+            "commit": "abc1234",
+            "error": null
+        })
+        .to_string(),
+    )
+    .unwrap();
+
+    let migrated = desk.history().unwrap();
+    assert_eq!(migrated.len(), 1);
+    assert_eq!(migrated[0].started_at, 1000);
+    assert_eq!(migrated[0].finished_at, 2000);
+    assert_eq!(migrated[0].pack, None);
+    assert_eq!(migrated[0].trigger, None);
+    assert_eq!(migrated[0].added.len(), 1);
+    assert_eq!(migrated[0].added[0].path, "items/a.md");
+    assert_eq!(migrated[0].added[0].label, "Item A");
+    assert_eq!(migrated[0].dropped[0].reason.as_deref(), Some("over cap"));
+    assert_eq!(
+        migrated[0].questions,
+        [AskedQuestion::plain("Old question?")]
+    );
+    assert_eq!(migrated[0].commit.as_deref(), Some("abc1234"));
+    assert!(
+        !legacy_path.exists(),
+        "legacy last-run.json should be removed"
+    );
+    assert!(author_dir.join("history.json").exists());
+
+    // Recording 55 more runs keeps only the 50 newest, newest first.
+    for i in 1..=55i64 {
+        desk.record_run(RunRecord {
+            pack: Some("sample".to_owned()),
+            pack_name: Some("Sample".to_owned()),
+            started_at: 10_000 + i,
+            finished_at: 10_000 + i + 1,
+            trigger: Some(RunTrigger::Scheduled),
+            added: Vec::new(),
+            linked: Vec::new(),
+            queued: Vec::new(),
+            dropped: Vec::new(),
+            questions: Vec::new(),
+            put_back: Vec::new(),
+            commit: None,
+            error: None,
+        })
+        .unwrap();
+    }
+    let history = desk.history().unwrap();
+    assert_eq!(history.len(), MAX_HISTORY);
+    assert_eq!(history[0].started_at, 10_055);
+    assert_eq!(history.last().unwrap().started_at, 10_006);
+}
+
+#[tokio::test]
+async fn standing_notes_and_question_choices_and_dismissal_work_end_to_end() {
+    let s = setup();
+    let claude = s.root.join("claude");
+    s.desk
+        .set_note("sample", "Short items only for now. More on graphs.")
+        .unwrap();
+    s.desk.set_note("other", "Unrelated pack note.").unwrap();
+
+    write(
+        &claude.join("reply-0"),
+        &claude_result(
+            &serde_json::json!({
+                "items": [],
+                "questions": [
+                    { "text": "Which topic next?", "choices": ["Graphs", "Trees", "DP"] },
+                    { "text": "Want harder cards?", "choices": ["Yes", "Keep as is"] },
+                    "Any specific mistakes to drill?"
+                ]
+            })
+            .to_string(),
+        ),
+    );
+    let notifier = Arc::new(workshop_push::Notifier::load(&s.paths.data_dir).unwrap());
+    let first = run(
+        &s.config,
+        &s.paths,
+        &s.learning,
+        &s.desk,
+        notifier.clone(),
+        None,
+        RunTrigger::App,
+    )
+    .await
+    .unwrap();
+    assert_eq!(first.error, None);
+
+    // Standing notes for this pack reached the writer near the start of its brief.
+    let prompt_0 = std::fs::read_to_string(claude.join("prompt-0")).unwrap();
+    let notes_pos = prompt_0
+        .find("Short items only for now. More on graphs.")
+        .expect("notes in prompt");
+    let weakest_pos = prompt_0
+        .find("The learner's weakest skills")
+        .expect("weakest skills in prompt");
+    assert!(notes_pos < weakest_pos);
+    assert!(!prompt_0.contains("Unrelated pack note."));
+
+    // Questions saved with pack id and choices; summary prints choices too.
+    let questions = s.desk.questions().unwrap();
+    assert_eq!(questions.len(), 3);
+    assert_eq!(questions[0].pack.as_deref(), Some("sample"));
+    assert_eq!(questions[1].pack.as_deref(), Some("sample"));
+    assert_eq!(questions[2].pack.as_deref(), Some("sample"));
+    assert_eq!(questions[0].choices, ["Graphs", "Trees", "DP"]);
+    assert_eq!(questions[1].choices, ["Yes", "Keep as is"]);
+    assert!(questions[2].choices.is_empty());
+    assert!(summary(&first).contains("Which topic next? (Graphs / Trees / DP)"));
+
+    // An answered question for another pack stays untouched, while a legacy question without a
+    // pack id still loads and reaches the next run.
+    let mut stored = s.desk.questions().unwrap();
+    stored.push(Question {
+        id: "q-other".to_owned(),
+        pack: Some("other".to_owned()),
+        text: "Other pack question?".to_owned(),
+        choices: Vec::new(),
+        asked_at: 1,
+        answer: Some("Other pack answer".to_owned()),
+        told: false,
+        dismissed: false,
+    });
+    stored.push(
+        serde_json::from_value(serde_json::json!({
+            "id": "q-legacy",
+            "text": "Legacy question?",
+            "asked_at": 2,
+            "answer": "Legacy answer",
+            "told": false
+        }))
+        .unwrap(),
+    );
+    s.desk.write("questions.json", &stored).unwrap();
+    assert_eq!(
+        s.desk
+            .questions()
+            .unwrap()
+            .iter()
+            .find(|q| q.id == "q-legacy")
+            .unwrap()
+            .pack,
+        None
+    );
+
+    // Answer question 0, dismiss question 1, then dismiss all unanswered (only question 2).
+    s.desk.answer(&questions[0].id, "Graphs").unwrap();
+    s.desk.dismiss(&questions[1].id).unwrap();
+    assert_eq!(s.desk.dismiss_all().unwrap(), 1);
+    assert!(s.desk.answer(&questions[1].id, "Yes").is_err());
+
+    let after = s.desk.questions().unwrap();
+    assert!(!after[0].dismissed && after[0].answer.as_deref() == Some("Graphs"));
+    assert!(after[1].dismissed);
+    assert!(after[2].dismissed);
+
+    // Clear notes, run again: only question 0's and legacy's answers reach the writer (not
+    // other pack's), and only those two are marked told.
+    s.desk.set_note("sample", "   ").unwrap();
+    assert_eq!(s.desk.note("sample").unwrap(), None);
+    write(&claude.join("reply-1"), &claude_result("{\"items\": []}"));
+    let second = run(
+        &s.config,
+        &s.paths,
+        &s.learning,
+        &s.desk,
+        notifier,
+        None,
+        RunTrigger::App,
+    )
+    .await
+    .unwrap();
+    assert_eq!(second.error, None);
+    let prompt_1 = std::fs::read_to_string(claude.join("prompt-1")).unwrap();
+    assert!(prompt_1.contains("A: Graphs"), "{prompt_1}");
+    assert!(prompt_1.contains("A: Legacy answer"), "{prompt_1}");
+    assert!(!prompt_1.contains("Other pack answer"), "{prompt_1}");
+    assert!(!prompt_1.contains("Want harder cards?"), "{prompt_1}");
+    assert!(!prompt_1.contains("Any specific mistakes"), "{prompt_1}");
+    assert!(!prompt_1.contains("Short items only"), "{prompt_1}");
+    let final_questions = s.desk.questions().unwrap();
+    assert!(
+        final_questions
+            .iter()
+            .find(|q| q.id == "q-legacy")
+            .unwrap()
+            .told
+    );
+    assert!(
+        !final_questions
+            .iter()
+            .find(|q| q.id == "q-other")
+            .unwrap()
+            .told
+    );
 }

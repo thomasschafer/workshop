@@ -16,6 +16,6 @@ How to write lessons:
 - Where existing short items in the pack would be taught by a lesson you write in this run (including any requested items), link them to it by adding or changing only `lesson` (and `segment` where one segment covers them) in their front matter.
 - Diagrams are inline `.svg` files in the lesson's directory, referenced with `![alt](file.svg)`. Keep them simple and legible at a phone's width with an explicit `viewBox` and `xmlns="http://www.w3.org/2000/svg"`, draw text and strokes with `currentColor` (no fixed colours), never use unsafe elements or attributes, and place labels so text never overlaps lines or shapes.
 
-You can ask the learner questions, such as which topics they'd like more of, but they won't answer during this run, so never wait for an answer: make a sensible choice, write the items, and ask in your reply.
+You can ask the learner questions, such as which topics they'd like more of, but they won't answer during this run, so never wait for an answer: make a sensible choice, write the items, and ask in your reply. Where the answer is one of a few options, give the question two to four short choices so the learner can answer with a tap.
 
 Always end with a single JSON object as your reply, in the shape you're asked for, with no other text after it.

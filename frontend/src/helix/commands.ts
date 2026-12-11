@@ -1061,13 +1061,15 @@ function addNewlineImpl(cx: Context, where: "above" | "below"): void {
   editor.apply(sortChanges(changes));
 }
 
-/** Sorts changes that start in the same place by the order they were made, and merges equal ones. */
+/**
+ * Sorts changes, keeping those that start in the same place in the order they were made, and
+ * joins insertions in the same place into one, keeping each of them as Helix does.
+ */
 function sortChanges(changes: Change[]): Change[] {
   const sorted = [...changes].sort((a, b) => a.from - b.from);
   const out: Change[] = [];
   for (const c of sorted) {
     const prev = out[out.length - 1];
-    if (prev && prev.from === c.from && prev.to === c.to && prev.insert === c.insert) continue;
     if (prev && prev.from === c.from && prev.to === prev.from && c.to === c.from) {
       out[out.length - 1] = { from: c.from, to: c.to, insert: prev.insert + c.insert };
       continue;
