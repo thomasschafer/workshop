@@ -215,7 +215,7 @@ mod tests {
 
     /// A device's subscription, with the secret it decrypts with.
     fn device(endpoint: &str) -> (Subscription, web_push_native::p256::SecretKey, [u8; 16]) {
-        use web_push_native::p256::elliptic_curve::sec1::ToEncodedPoint;
+        use web_push_native::p256::elliptic_curve::sec1::ToSec1Point;
         // Almost every 32 random bytes make a key; the rare few that don't are drawn again.
         let secret = std::iter::repeat_with(rand::random::<[u8; 32]>)
             .find_map(|bytes| web_push_native::p256::SecretKey::from_slice(&bytes).ok())
@@ -224,8 +224,7 @@ mod tests {
         let subscription = Subscription {
             endpoint: endpoint.to_owned(),
             keys: SubscriptionKeys {
-                p256dh: URL_SAFE_NO_PAD
-                    .encode(secret.public_key().to_encoded_point(false).as_bytes()),
+                p256dh: URL_SAFE_NO_PAD.encode(secret.public_key().to_sec1_point(false).as_bytes()),
                 auth: URL_SAFE_NO_PAD.encode(auth),
             },
         };
@@ -284,7 +283,6 @@ mod tests {
                 .unwrap()
                 .starts_with("vapid t=")
         );
-        let auth = web_push_native::Auth::clone_from_slice(&auth);
         let plain = web_push_native::decrypt(body, &secret, &auth).unwrap();
         let sent: serde_json::Value = serde_json::from_slice(&plain).unwrap();
         assert_eq!(sent["title"], "Day 4 is out");
