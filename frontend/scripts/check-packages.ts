@@ -82,20 +82,17 @@ import (
 	"os"
 	"strings"
 
-	"golang.org/x/exp/slices"
+	"github.com/emirpasic/gods/v2/sets/hashset"
 	"solutions/aoc"
 )
 
 func main() {
 	data, _ := io.ReadAll(os.Stdin)
-	lines := strings.Fields(string(data))
-	if slices.Contains(lines, "z") {
-		panic("unexpected")
-	}
-	fmt.Println(len(lines) + len(aoc.Ints("")))
+	lines := hashset.New(strings.Fields(string(data))...)
+	fmt.Println(lines.Size() + len(aoc.Ints("")))
 }
 `,
-    package: "golang.org/x/exp/slices",
+    package: "github.com/emirpasic/gods/v2/sets/hashset",
   },
   {
     language: "typescript",
