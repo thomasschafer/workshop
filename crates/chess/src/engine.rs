@@ -2,7 +2,7 @@
 //!
 //! Every engine exchange has a timeout, and the child process is killed when dropped.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -87,6 +87,17 @@ pub fn find_engine(configured: Option<&Path>) -> Option<PathBuf> {
         None => find_program("stockfish"),
     }
 }
+
+/// How deep every move is searched, before those near the best are searched deeper.
+const SHALLOW_DEPTH: u8 = 10;
+
+/// How many times moves near the best are looked for and searched deeper.
+const DEEPENING_ROUNDS: usize = 3;
+
+/// The longest one search of an analysis runs for, which few positions come near.
+const ANALYSIS_MOVETIME_MS: u32 = 20_000;
+
+const ANALYSIS_HASH_MB: u32 = 64;
 
 /// A running UCI engine process. Killed automatically on drop.
 pub struct Engine {
@@ -186,13 +197,15 @@ impl Engine {
         &self.name
     }
 
-    /// Analyses every legal move in `pos` at `depth` using `MultiPV`.
+    /// Analyses every legal move in `pos`: all of them at a shallow depth, then those near the best
+    /// at `depth`. A move that's clearly bad is so at any depth, and searching all of them deeply
+    /// can take minutes in a complicated position.
     pub async fn analyse(
         &mut self,
         pos: &Position,
         depth: u8,
     ) -> Result<PositionEval, EngineError> {
-        let legal = pos.legal_moves();
+        let legal: Vec<String> = pos.legal_moves().into_iter().map(|mv| mv.uci()).collect();
         if legal.is_empty() {
             return Ok(PositionEval::new());
         }
@@ -200,61 +213,33 @@ impl Engine {
         self.send("setoption name UCI_LimitStrength value false")
             .await?;
         self.send("setoption name Skill Level value 20").await?;
-        self.send(&format!("setoption name MultiPV value {}", legal.len()))
+        self.send(&format!("setoption name Hash value {ANALYSIS_HASH_MB}"))
             .await?;
-        self.is_ready().await?;
-        self.send(&format!("position fen {}", pos.fen())).await?;
-        self.send(&format!("go depth {depth}")).await?;
 
-        // Track best-depth line seen for each root UCI move, preferring exact scores over bounds.
-        let mut by_move: BTreeMap<String, ParsedInfo> = BTreeMap::new();
-        loop {
-            let line = self.read_line("bestmove", self.search_timeout).await?;
-            let trimmed = line.trim();
-            if trimmed.starts_with("bestmove ") || trimmed == "bestmove" {
-                break;
-            }
-            if let Some(info) = parse_info_line(trimmed) {
-                let Some(first) = info.pv.first() else {
-                    continue;
-                };
-                let replace = match by_move.get(first) {
-                    None => true,
-                    Some(prev) => {
-                        info.depth > prev.depth
-                            || (info.depth == prev.depth && (!info.is_bound || prev.is_bound))
-                    }
-                };
-                if replace {
-                    by_move.insert(first.clone(), info);
+        let mut scores = self
+            .search_moves(pos, &legal, depth.min(SHALLOW_DEPTH))
+            .await?;
+        if depth > SHALLOW_DEPTH {
+            let mut deepened: BTreeSet<String> = BTreeSet::new();
+            // Searching deeper can bring the best down to moves that weren't near it before.
+            for _ in 0..DEEPENING_ROUNDS {
+                let best = best_score(&scores);
+                let near: Vec<String> = scores
+                    .iter()
+                    .filter(|(uci, (score, _))| {
+                        !deepened.contains(*uci) && verdict(best, *score) < Verdict::Mistake
+                    })
+                    .map(|(uci, _)| uci.clone())
+                    .collect();
+                if near.is_empty() {
+                    break;
                 }
+                scores.extend(self.search_moves(pos, &near, depth).await?);
+                deepened.extend(near);
             }
         }
 
-        let mut scores: BTreeMap<String, (Score, Vec<String>)> = BTreeMap::new();
-        let mut missing = 0usize;
-        for mv in &legal {
-            let uci = mv.uci();
-            match by_move.remove(&uci) {
-                Some(info) => {
-                    scores.insert(uci, (info.score, info.pv));
-                }
-                None => missing += 1,
-            }
-        }
-        if missing > 0 {
-            return Err(EngineError::IncompleteAnalysis {
-                position: pos.key(),
-                missing,
-            });
-        }
-
-        let best = scores
-            .values()
-            .map(|(score, _)| *score)
-            .max()
-            .expect("legal is non-empty");
-
+        let best = best_score(&scores);
         let mut eval = PositionEval::new();
         for (uci, (score, pv)) in scores {
             let line = if verdict(best, score).is_punishable() {
@@ -446,6 +431,63 @@ impl Engine {
         Ok(info)
     }
 
+    /// Scores each of `moves` in `pos` at `depth`, with the line that follows it, or as deep as
+    /// the search gets in [`ANALYSIS_MOVETIME_MS`].
+    async fn search_moves(
+        &mut self,
+        pos: &Position,
+        moves: &[String],
+        depth: u8,
+    ) -> Result<BTreeMap<String, (Score, Vec<String>)>, EngineError> {
+        self.send(&format!("setoption name MultiPV value {}", moves.len()))
+            .await?;
+        self.is_ready().await?;
+        self.send(&format!("position fen {}", pos.fen())).await?;
+        self.send(&format!(
+            "go depth {depth} movetime {ANALYSIS_MOVETIME_MS} searchmoves {}",
+            moves.join(" ")
+        ))
+        .await?;
+
+        // Each move's deepest line, preferring exact scores over bounds.
+        let mut by_move: BTreeMap<String, ParsedInfo> = BTreeMap::new();
+        loop {
+            let line = self.read_line("bestmove", self.search_timeout).await?;
+            let trimmed = line.trim();
+            if trimmed.starts_with("bestmove ") || trimmed == "bestmove" {
+                break;
+            }
+            if let Some(info) = parse_info_line(trimmed) {
+                let Some(first) = info.pv.first() else {
+                    continue;
+                };
+                let replace = by_move.get(first).is_none_or(|prev| {
+                    info.depth > prev.depth
+                        || (info.depth == prev.depth && (!info.is_bound || prev.is_bound))
+                });
+                if replace {
+                    by_move.insert(first.clone(), info);
+                }
+            }
+        }
+
+        let missing = moves
+            .iter()
+            .filter(|uci| !by_move.contains_key(*uci))
+            .count();
+        if missing > 0 {
+            return Err(EngineError::IncompleteAnalysis {
+                position: pos.key(),
+                missing,
+            });
+        }
+        by_move.retain(|uci, _| moves.contains(uci));
+        Ok(by_move
+            .into_iter()
+            .map(|(uci, info)| (uci, (info.score, info.pv)))
+            .collect())
+    }
+
     /// Chooses a single legal reply in `pos` at the given `strength`.
     pub async fn choose_reply(
         &mut self,
@@ -559,6 +601,14 @@ impl Engine {
         }
         Ok(line)
     }
+}
+
+fn best_score(scores: &BTreeMap<String, (Score, Vec<String>)>) -> Score {
+    scores
+        .values()
+        .map(|(score, _)| *score)
+        .max()
+        .expect("a position being analysed has legal moves")
 }
 
 struct ParsedInfo {
