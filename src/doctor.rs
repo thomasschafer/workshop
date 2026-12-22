@@ -130,6 +130,7 @@ pub async fn run(config: &Config, paths: &Paths, has_aoc_session: bool) -> Vec<C
     }
 
     checks.push(check_speech(paths));
+    checks.push(check_chess(&config.chess));
 
     checks.push(match find_program("git") {
         Some(_) => Check::ok("Git", "Found git"),
@@ -208,6 +209,30 @@ async fn check_author_reviewer(config: &Config) -> Check {
         )
     } else {
         Check::ok(name, format!("{detail}. {reason}"))
+    }
+}
+
+/// Stockfish (or another UCI engine set under `[chess]`), for `workshop pack analyse` and
+/// playing against the engine. Optional.
+fn check_chess(chess: &crate::config::ChessConfig) -> Check {
+    let name = "Chess engine";
+    match workshop_chess::find_engine(chess.engine.as_deref()) {
+        Some(path) => Check::ok(name, format!("Found at {}", path.display())),
+        None => {
+            let detail = match &chess.engine {
+                Some(path) => format!(
+                    "`{}` (set under [chess]) wasn't found",
+                    path.display()
+                ),
+                None => "Stockfish isn't installed, so `workshop pack analyse` and playing against the engine aren't available".to_owned(),
+            };
+            Check::problem(
+                Status::Warn,
+                name,
+                detail,
+                format!("Optional: {}", workshop_chess::INSTALL_HINT),
+            )
+        }
     }
 }
 
@@ -637,5 +662,20 @@ mod tests {
                 .unwrap()
                 .ends_with("Or choose another reviewer under [author]."),
         );
+    }
+
+    #[test]
+    fn reports_chess_engine_as_optional() {
+        let missing = check_chess(&crate::config::ChessConfig {
+            engine: Some(std::path::PathBuf::from("/nonexistent/stockfish-xyz")),
+        });
+        assert_eq!(missing.status, Status::Warn);
+        assert!(missing.fix.unwrap().starts_with("Optional: "));
+
+        let found = check_chess(&crate::config::ChessConfig {
+            engine: Some(std::path::PathBuf::from("sh")),
+        });
+        assert_eq!(found.status, Status::Ok);
+        assert!(found.detail.starts_with("Found at "));
     }
 }

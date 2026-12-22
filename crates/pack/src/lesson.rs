@@ -7,7 +7,9 @@
 use std::collections::BTreeSet;
 
 use serde::Deserialize;
+use workshop_chess::Position;
 
+use crate::chess::{MoveCheckGoal, opening_fence, parse_fen_and_setup, validate_chess_blocks};
 use crate::manifest::is_slug;
 
 /// The fewest and most segments a lesson may have.
@@ -42,10 +44,17 @@ pub struct Lesson {
     pub guesses: Vec<Guess>,
     /// The teaching segments, in order (1 to 6).
     pub segments: Vec<Segment>,
-    /// The question asked at the end, in the learner's own words (`## Explain`).
-    pub explain: String,
-    /// What a good explanation covers (`## Explain answer`).
-    pub explain_answer: String,
+    /// The explain-in-your-own-words question and model answer at the end (`## Explain` and
+    /// `## Explain answer`). Required unless the lesson has at least one move check.
+    pub explain: Option<LessonExplain>,
+}
+
+/// The end-of-lesson explanation question (`## Explain`) paired with its model answer
+/// (`## Explain answer`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LessonExplain {
+    pub prompt: String,
+    pub answer: String,
 }
 
 /// A topic of a skill, as a lesson names it: `<skill id>/<topic id>`.
@@ -95,14 +104,37 @@ pub struct Guess {
     pub answer: usize,
 }
 
-/// A predict-then-reveal check after a segment.
+/// A predict-then-reveal check after a segment: either multiple-choice or a chess move to play.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Check {
     pub prompt: String,
-    pub choices: Vec<String>,
-    /// The right choice, counting from 0.
-    pub answer: usize,
+    pub kind: CheckKind,
     pub explanation: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CheckKind {
+    Choice {
+        choices: Vec<String>,
+        /// The right choice, counting from 0.
+        answer: usize,
+    },
+    Move {
+        /// The position before `setup`.
+        fen: String,
+        /// Optional opponent move played first, in SAN.
+        setup: Option<String>,
+        /// UCI of `setup`, if present.
+        setup_uci: Option<String>,
+        /// Full FEN of the position where the learner moves (after `setup`).
+        position_fen: String,
+        /// All accepted moves in SAN (at least one).
+        play: Vec<String>,
+        /// Matching UCI moves for `play`.
+        play_uci: Vec<String>,
+        goal: MoveCheckGoal,
+        gambit: bool,
+    },
 }
 
 /// One segment of a lesson, shown a screen at a time on a phone.
@@ -199,8 +231,14 @@ struct RawGuess {
 struct RawCheck {
     segment: usize,
     prompt: String,
-    choices: Vec<String>,
-    answer: usize,
+    choices: Option<Vec<String>>,
+    answer: Option<usize>,
+    fen: Option<String>,
+    setup: Option<String>,
+    play: Option<Vec<String>>,
+    goal: Option<MoveCheckGoal>,
+    #[serde(default)]
+    gambit: bool,
     explanation: String,
 }
 
@@ -250,21 +288,21 @@ impl Lesson {
 
         // Split sections into segments, `## Explain` and `## Explain answer`.
         let mut raw_segments: Vec<(String, String)> = Vec::new();
-        let mut explain: Option<String> = None;
-        let mut explain_answer: Option<String> = None;
+        let mut raw_explain: Option<String> = None;
+        let mut raw_explain_answer: Option<String> = None;
         for (heading, text) in sections {
             match heading.as_str() {
-                "Explain" => explain = Some(text),
-                "Explain answer" => explain_answer = Some(text),
+                "Explain" => raw_explain = Some(text),
+                "Explain answer" => raw_explain_answer = Some(text),
                 _ => raw_segments.push((heading, text)),
             }
         }
-        let explain = explain
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "a lesson needs a `## Explain` section".to_owned())?;
-        let explain_answer = explain_answer
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "a lesson needs a `## Explain answer` section".to_owned())?;
+        if raw_explain.as_deref().is_some_and(str::is_empty) {
+            return Err("the `## Explain` section is empty".to_owned());
+        }
+        if raw_explain_answer.as_deref().is_some_and(str::is_empty) {
+            return Err("the `## Explain answer` section is empty".to_owned());
+        }
 
         if raw_segments.is_empty() {
             return Err(
@@ -282,12 +320,15 @@ impl Lesson {
 
         // Images belong in segments only, so no unchecked image slips into prompt or explain.
         for (where_in, text) in [
-            ("the prompt", prompt),
-            ("`## Explain`", explain.as_str()),
-            ("`## Explain answer`", explain_answer.as_str()),
+            ("the prompt", Some(prompt)),
+            ("`## Explain`", raw_explain.as_deref()),
+            ("`## Explain answer`", raw_explain_answer.as_deref()),
         ] {
-            if !markdown_images(text).is_empty() {
-                return Err(format!("images belong in segments, not in {where_in}"));
+            if let Some(text) = text {
+                if !markdown_images(text).is_empty() {
+                    return Err(format!("images belong in segments, not in {where_in}"));
+                }
+                validate_chess_blocks(text).map_err(|err| format!("in {where_in}: {err}"))?;
             }
         }
 
@@ -296,6 +337,8 @@ impl Lesson {
             if body.is_empty() {
                 return Err(format!("segment {} ({title:?}) is empty", i + 1));
             }
+            validate_chess_blocks(&body)
+                .map_err(|err| format!("in segment {} ({title:?}): {err}", i + 1))?;
             let images = load_segment_images(&body, read_bytes)
                 .map_err(|err| format!("in segment {} ({title:?}): {err}", i + 1))?;
             segments.push(Segment {
@@ -308,6 +351,7 @@ impl Lesson {
 
         // Attach `[[checks]]` to their segments.
         let segment_count = segments.len();
+        let mut has_move_check = false;
         for check in fields.checks {
             if !(1..=segment_count).contains(&check.segment) {
                 return Err(if segment_count == 1 {
@@ -330,19 +374,112 @@ impl Lesson {
                 ));
             }
             let label = format!("the check for segment {}", check.segment);
-            let (prompt, choices, answer) =
-                validate_question(&label, check.prompt, check.choices, check.answer)?;
             let explanation = check.explanation.trim().to_owned();
             if explanation.is_empty() {
                 return Err(format!("{label} has an empty explanation"));
             }
+            validate_chess_blocks(&explanation)
+                .map_err(|err| format!("in {label}'s explanation: {err}"))?;
+
+            let has_choice = check.choices.is_some() || check.answer.is_some();
+            let has_move = check.fen.is_some()
+                || check.setup.is_some()
+                || check.play.is_some()
+                || check.goal.is_some()
+                || check.gambit;
+
+            let (prompt, kind) = match (has_choice, has_move) {
+                (true, false) => {
+                    let choices = check
+                        .choices
+                        .ok_or_else(|| format!("{label} needs `choices`"))?;
+                    let answer = check
+                        .answer
+                        .ok_or_else(|| format!("{label} needs `answer`"))?;
+                    let (prompt, choices, answer) =
+                        validate_question(&label, check.prompt, choices, answer)?;
+                    (prompt, CheckKind::Choice { choices, answer })
+                }
+                (false, true) => {
+                    let prompt = check.prompt.trim().to_owned();
+                    if prompt.is_empty() {
+                        return Err(format!("{label}'s prompt is empty"));
+                    }
+                    let fen = check.fen.ok_or_else(|| format!("{label} needs `fen`"))?;
+                    let play_raw = check.play.ok_or_else(|| format!("{label} needs `play`"))?;
+                    let goal = check
+                        .goal
+                        .ok_or_else(|| format!("{label} needs `goal` (\"best\" or \"idea\")"))?;
+                    if check.gambit && goal != MoveCheckGoal::Idea {
+                        return Err(format!(
+                            "{label}: `gambit = true` can only be used with `goal = \"idea\"`"
+                        ));
+                    }
+                    if play_raw.is_empty() {
+                        return Err(format!("{label}: `play` must list at least one move"));
+                    }
+                    let (pos, setup, setup_uci) = parse_fen_and_setup(&fen, check.setup)
+                        .map_err(|err| format!("{label}: {err}"))?;
+                    let mut seen = BTreeSet::new();
+                    let mut play = Vec::with_capacity(play_raw.len());
+                    let mut play_uci = Vec::with_capacity(play_raw.len());
+                    for raw_mv in play_raw {
+                        let mv = pos
+                            .parse_san(&raw_mv)
+                            .map_err(|err| format!("{label}, in `play`: {err}"))?;
+                        let uci = mv.uci();
+                        if !seen.insert(uci.clone()) {
+                            return Err(format!("{label}: `play` lists {raw_mv:?} twice"));
+                        }
+                        play.push(raw_mv.trim().to_owned());
+                        play_uci.push(uci);
+                    }
+                    has_move_check = true;
+                    (
+                        prompt,
+                        CheckKind::Move {
+                            fen: fen.trim().to_owned(),
+                            setup,
+                            setup_uci,
+                            position_fen: pos.fen(),
+                            play,
+                            play_uci,
+                            goal,
+                            gambit: check.gambit,
+                        },
+                    )
+                }
+                (false, false) => {
+                    return Err(format!(
+                        "{label} needs either `choices` and `answer` or a move check (`fen`, `play`, `goal`)"
+                    ));
+                }
+                (true, true) => {
+                    return Err(format!(
+                        "{label} can't mix `choices`/`answer` with a move check (`fen`/`play`/`goal`)"
+                    ));
+                }
+            };
             segments[index].check = Some(Check {
                 prompt,
-                choices,
-                answer,
+                kind,
                 explanation,
             });
         }
+
+        let explain = match (raw_explain, raw_explain_answer) {
+            (Some(prompt), Some(answer)) => Some(LessonExplain { prompt, answer }),
+            (Some(_), None) => {
+                return Err("a lesson with `## Explain` also needs `## Explain answer`".to_owned());
+            }
+            (None, Some(_)) => {
+                return Err("a lesson with `## Explain answer` also needs `## Explain`".to_owned());
+            }
+            (None, None) if has_move_check => None,
+            (None, None) => {
+                return Err("a lesson needs a `## Explain` section".to_owned());
+            }
+        };
 
         Ok(Self {
             topic,
@@ -351,8 +488,21 @@ impl Lesson {
             guesses,
             segments,
             explain,
-            explain_answer,
         })
+    }
+
+    /// Every position where the learner moves across this lesson's move checks.
+    pub fn move_check_positions(&self) -> Vec<Position> {
+        self.segments
+            .iter()
+            .filter_map(|segment| match &segment.check {
+                Some(Check {
+                    kind: CheckKind::Move { position_fen, .. },
+                    ..
+                }) => Some(Position::from_fen(position_fen).expect("validated on parse")),
+                _ => None,
+            })
+            .collect()
     }
 
     /// Runs the lesson's own checks: segment word counts (warn > 180, refuse > 300) and SVG
@@ -633,29 +783,27 @@ fn parse_image_at(line: &str, start: usize) -> Option<(String, String, usize)> {
     Some((alt, target, i + 1))
 }
 
-/// Counts words in a segment's Markdown text, excluding fence lines and `![alt](file)` image
-/// references so helpful alt text doesn't count against the word limit.
+/// Counts words in a segment's Markdown text, excluding fence lines, `chess` diagram blocks,
+/// and `![alt](file)` image references so helpful alt text and board specs don't count against
+/// the word limit.
 pub fn word_count(text: &str) -> usize {
     let mut total = 0;
-    let mut in_fence: Option<char> = None;
+    let mut in_fence: Option<(char, usize, bool)> = None; // (ch, len, skip_body)
     for line in text.lines() {
         let trimmed = line.trim_start();
-        if let Some(ch) = in_fence {
-            if (ch == '`' && trimmed.starts_with("```"))
-                || (ch == '~' && trimmed.starts_with("~~~"))
-            {
+        if let Some((ch, len, skip_body)) = in_fence {
+            let closing_len = trimmed.bytes().take_while(|&b| b == ch as u8).count();
+            if closing_len >= len && trimmed[closing_len..].trim().is_empty() {
                 in_fence = None;
                 continue;
             }
-            total += count_words_in(line);
+            if !skip_body {
+                total += count_words_in(line);
+            }
             continue;
         }
-        if trimmed.starts_with("```") {
-            in_fence = Some('`');
-            continue;
-        }
-        if trimmed.starts_with("~~~") {
-            in_fence = Some('~');
+        if let Some((ch, len, info)) = opening_fence(trimmed) {
+            in_fence = Some((ch, len, info == "chess"));
             continue;
         }
         let without_images = strip_line_images(line);
@@ -726,6 +874,12 @@ mod tests {
     fn counts_segment_words_excluding_images_and_punctuation_bullets() {
         let text = "One two three.\n\n- Four five\n- Six — seven\n\n![Ten words of descriptive alt text that should not count](diagram.svg)\n";
         assert_eq!(word_count(text), 7);
+    }
+
+    #[test]
+    fn counts_segment_words_excluding_chess_blocks() {
+        let text = "One two.\n\n```chess\nfen = \"6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1\"\nmoves = [\"Re8#\"]\ncaption = \"Many extra words inside the chess block\"\n```\n\nThree four.\n";
+        assert_eq!(word_count(text), 4);
     }
 
     #[test]

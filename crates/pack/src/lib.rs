@@ -6,6 +6,7 @@
 //! with answers, for example.
 
 pub mod api;
+pub mod chess;
 pub mod code;
 pub mod diff;
 pub mod drafts;
@@ -28,6 +29,10 @@ use std::path::Path;
 use anyhow::{Context, Result};
 
 pub use api::Api;
+pub use chess::{
+    Chess, ChessBlock, ChessChoice, ChessGoal, ChessLine, ChessPlay, ChessPool, ChessShape,
+    EVALUATIONS_FILE, MoveCheckGoal, PlayAim, PoolPosition,
+};
 pub use code::{
     BruteForce, Case, Coding, Language, Part, PartWork, Question, Reading, ReadingCheck, Source,
     Work,
@@ -40,7 +45,8 @@ pub use item::{
 };
 pub use lab::{Lab, LabStep};
 pub use lesson::{
-    Check, Guess, ImageData, Lesson, LessonImage, LessonRef, LessonSource, Segment, TopicRef,
+    Check, CheckKind, Guess, ImageData, Lesson, LessonExplain, LessonImage, LessonRef,
+    LessonSource, Segment, TopicRef,
 };
 pub use manifest::{Goal, Manifest, PackTrack, Prompts, Skill, Topic};
 pub use project::{Defect, Project, ProjectFile, Review, Task};
@@ -67,6 +73,8 @@ pub struct Pack {
     /// Styles the examiner can take, with their add-ons read; those whose add-on couldn't be
     /// read are left out.
     pub examiner_styles: Vec<ExaminerStyle>,
+    /// Engine evaluations for the pack's chess positions, from `chess-evaluations.json`.
+    pub chess_evaluations: Option<workshop_chess::Evaluations>,
 }
 
 /// A style the examiner can take in timed rounds.
@@ -242,6 +250,28 @@ impl Pack {
                 }),
             }
         }
+        let chess_evaluations = match files.get(chess::EVALUATIONS_FILE) {
+            None => None,
+            Some(bytes) => match std::str::from_utf8(bytes) {
+                Err(_) => {
+                    problems.push(Problem {
+                        path: chess::EVALUATIONS_FILE.to_owned(),
+                        message: "it isn't UTF-8".to_owned(),
+                    });
+                    None
+                }
+                Ok(text) => match workshop_chess::Evaluations::from_json_str(text) {
+                    Ok(evals) => Some(evals),
+                    Err(err) => {
+                        problems.push(Problem {
+                            path: chess::EVALUATIONS_FILE.to_owned(),
+                            message: format!("couldn't read evaluations: {err}"),
+                        });
+                        None
+                    }
+                },
+            },
+        };
         Ok(Self {
             manifest,
             items,
@@ -249,7 +279,38 @@ impl Pack {
             problems,
             prompt_add_ons,
             examiner_styles,
+            chess_evaluations,
         })
+    }
+
+    /// Every unique position where the learner moves across all chess items and lesson move
+    /// checks in this pack, keyed by [`workshop_chess::Position::key`].
+    pub fn required_chess_positions(&self) -> BTreeMap<String, workshop_chess::Position> {
+        let mut required = BTreeMap::new();
+        for item in &self.items {
+            match &item.content {
+                Content::Chess(chess) => {
+                    for pos in chess.learner_positions() {
+                        required.entry(pos.key()).or_insert(pos);
+                    }
+                }
+                Content::Lesson(lesson) => {
+                    for pos in lesson.move_check_positions() {
+                        required.entry(pos.key()).or_insert(pos);
+                    }
+                }
+                Content::Card { .. }
+                | Content::MentalMaths(_)
+                | Content::Probability(_)
+                | Content::Coding(_)
+                | Content::Reading(_)
+                | Content::Review(_)
+                | Content::Design { .. }
+                | Content::Lab(_)
+                | Content::ChessPlay(_) => {}
+            }
+        }
+        required
     }
 
     pub fn item(&self, id: &str) -> Option<&Item> {
@@ -259,7 +320,28 @@ impl Pack {
     /// Runs every item's mechanical check, along with what was found reading the pack. Items
     /// with programs to build and run are checked by `programs`.
     pub async fn check(&self, programs: &dyn Programs) -> Report {
-        self.check_where(|_| true, programs).await
+        let mut report = self.check_where(|_| true, programs).await;
+        if self.problems.is_empty()
+            && let Some(evals) = &self.chess_evaluations
+        {
+            let required = self.required_chess_positions();
+            let unused = chess::unused_evaluation_keys(evals, &required);
+            if !unused.is_empty() {
+                report.problems.push(Problem {
+                    path: chess::EVALUATIONS_FILE.to_owned(),
+                    message: format!(
+                        "has {} unused {}; run `workshop pack analyse` to update it",
+                        unused.len(),
+                        if unused.len() == 1 {
+                            "position"
+                        } else {
+                            "positions"
+                        }
+                    ),
+                });
+            }
+        }
+        report
     }
 
     /// Runs mechanical checks only on items whose paths are in `paths`, keeping the rest of the
@@ -490,7 +572,16 @@ fn check_item(item: &Item, pack: &Pack) -> Option<(Verdict, Vec<String>)> {
         Content::Coding(_) | Content::Reading(_) => None,
         Content::Lesson(lesson) => Some(check_lesson(item, lesson, pack)),
         Content::Lab(lab) => Some((check_lab(lab, pack).into(), Vec::new())),
-        _ => Some((check_without_programs(item).into(), Vec::new())),
+        Content::Chess(chess) => Some((
+            chess::check_chess(chess, pack.chess_evaluations.as_ref()).into(),
+            Vec::new(),
+        )),
+        Content::ChessPlay(play) => Some((Ok(play.summary()).into(), Vec::new())),
+        Content::Card { .. }
+        | Content::MentalMaths(_)
+        | Content::Probability(_)
+        | Content::Review(_)
+        | Content::Design { .. } => Some((check_without_programs(item).into(), Vec::new())),
     }
 }
 
@@ -555,6 +646,30 @@ fn check_lesson(item: &Item, lesson: &Lesson, pack: &Pack) -> (Verdict, Vec<Stri
     }
     if let Some(cycle) = requires_cycle(pack, &item.id) {
         errors.push(format!("requires forms a cycle: {}", cycle.join(" → ")));
+    }
+    for (i, segment) in lesson.segments.iter().enumerate() {
+        if let Some(Check {
+            kind:
+                CheckKind::Move {
+                    position_fen,
+                    play_uci,
+                    goal,
+                    gambit,
+                    ..
+                },
+            ..
+        }) = &segment.check
+            && let Err(err) = chess::check_move_check(
+                i + 1,
+                position_fen,
+                play_uci,
+                *goal,
+                *gambit,
+                pack.chess_evaluations.as_ref(),
+            )
+        {
+            errors.push(err);
+        }
     }
     let verdict = if errors.is_empty() {
         Verdict::Passed(lesson.summary())
@@ -635,6 +750,8 @@ fn check_without_programs(item: &Item) -> Result<String, String> {
         }
         Content::Lesson(_) => unreachable!("checked by check_lesson"),
         Content::Lab(_) => unreachable!("checked by check_lab"),
+        Content::Chess(_) => unreachable!("checked by check_chess"),
+        Content::ChessPlay(_) => unreachable!("checked by check_item"),
         // Reading it applied the change, and found each defect where it says.
         Content::Review(review) => Ok(format!(
             "the change to {} applies, and its {} {} where {} say{}",
@@ -705,7 +822,15 @@ mod tests {
         let warnings: Vec<String> = report.warnings().iter().map(ToString::to_string).collect();
         assert!(warnings.is_empty(), "{warnings:#?}");
         let lessons = pack.items.iter().filter(|i| i.kind == Kind::Lesson).count();
-        assert!(lessons >= 1, "expected at least one sample lesson");
+        assert!(lessons >= 2, "expected at least two sample lessons");
+        let chess_items = pack.items.iter().filter(|i| i.kind == Kind::Chess).count();
+        assert_eq!(chess_items, 3, "{chess_items} chess items");
+        let chess_plays = pack
+            .items
+            .iter()
+            .filter(|i| i.kind == Kind::ChessPlay)
+            .count();
+        assert_eq!(chess_plays, 1, "{chess_plays} chess-play items");
         assert_eq!(
             pack.item("binary-heap-costs").unwrap().lesson,
             Some(LessonRef {
@@ -1287,5 +1412,89 @@ mod tests {
             by_path["items/reading-bad.md"].contains("isn't in the pack"),
             "{by_path:#?}"
         );
+    }
+
+    #[tokio::test]
+    async fn checks_chess_items_and_lesson_move_checks_against_evaluations() {
+        let pos = workshop_chess::Position::from_fen("6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1").unwrap();
+        let make_evals = |extra_pos: bool, drop_move: bool| {
+            let mut evals = workshop_chess::Evaluations::new("FakeFish", 16);
+            let mut map = workshop_chess::PositionEval::new();
+            for mv in pos.legal_moves() {
+                let uci = mv.uci();
+                if drop_move && uci == "e1a1" {
+                    continue;
+                }
+                let score = if uci == "e1e8" {
+                    workshop_chess::Score::Mate(1)
+                } else {
+                    workshop_chess::Score::Cp(200)
+                };
+                map.insert(
+                    uci,
+                    workshop_chess::MoveEval {
+                        score,
+                        line: Vec::new(),
+                    },
+                );
+            }
+            evals.positions.insert(pos.key(), map);
+            if extra_pos {
+                evals
+                    .positions
+                    .insert("4k3/8/8/8/8/8/8/4K3 w - -".to_owned(), Default::default());
+            }
+            evals.to_json_string().unwrap()
+        };
+
+        let line_item = "+++\nkind = \"chess\"\nskills = [\"dice\"]\nfen = \"6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1\"\nmoves = [\"Re8#\"]\ngoal = \"best\"\n+++\nMate in one.\n\n## Explanation\n\nRe8#.\n";
+        let move_lesson = "+++\nkind = \"lesson\"\nskills = [\"dice\"]\n[[sources]]\ntitle = \"S\"\nurl = \"https://example.com\"\n[[checks]]\nsegment = 1\nprompt = \"Mate.\"\nfen = \"6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1\"\nplay = [\"Re8#\"]\ngoal = \"best\"\nexplanation = \"Back-rank mate.\"\n+++\nIntro.\n\n## One\n\nText.\n";
+
+        // Passes when evaluations match.
+        let ok_pack = Pack::from_files(files(&[
+            ("pack.toml", MANIFEST),
+            ("items/mate.md", line_item),
+            ("items/lesson.md", move_lesson),
+            ("chess-evaluations.json", &make_evals(false, false)),
+        ]))
+        .unwrap();
+        let report = ok_pack.check(&NotRun).await;
+        assert!(report.passed(), "{:?}", report.failures());
+
+        // Fails with missing chess-evaluations.json.
+        let missing = Pack::from_files(files(&[
+            ("pack.toml", MANIFEST),
+            ("items/mate.md", line_item),
+        ]))
+        .unwrap();
+        let report = missing.check(&NotRun).await;
+        assert!(!report.passed());
+        assert!(
+            report.failures()[0]
+                .message
+                .contains("workshop pack analyse")
+        );
+
+        // Fails on stale move set.
+        let stale = Pack::from_files(files(&[
+            ("pack.toml", MANIFEST),
+            ("items/mate.md", line_item),
+            ("chess-evaluations.json", &make_evals(false, true)),
+        ]))
+        .unwrap();
+        let report = stale.check(&NotRun).await;
+        assert!(!report.passed());
+        assert!(report.failures()[0].message.contains("stale"));
+
+        // Fails on unused position in chess-evaluations.json.
+        let unused = Pack::from_files(files(&[
+            ("pack.toml", MANIFEST),
+            ("items/mate.md", line_item),
+            ("chess-evaluations.json", &make_evals(true, false)),
+        ]))
+        .unwrap();
+        let report = unused.check(&NotRun).await;
+        assert!(!report.passed());
+        assert!(report.failures()[0].message.contains("unused position"));
     }
 }

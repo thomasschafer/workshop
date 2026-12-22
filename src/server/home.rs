@@ -125,13 +125,15 @@ mod tests {
                 "system-design",
                 "mental-maths",
                 "review",
+                "pack:chess",
                 "pack:estimation"
             ]
         );
         assert_eq!(home["tracks"][0]["name"], "Advent of Code");
-        // Built-in tracks have their own icons, and the sample pack chooses one for its track.
+        // Built-in tracks have their own icons, and the sample pack chooses icons for its tracks.
         assert_eq!(home["tracks"][0]["icon"], "star");
-        assert_eq!(home["tracks"][6]["icon"], "approximately");
+        assert_eq!(home["tracks"][6]["icon"], "puzzle");
+        assert_eq!(home["tracks"][7]["icon"], "approximately");
         assert_eq!(
             home["week"],
             serde_json::json!({ "minutes": 0, "target": 90 })

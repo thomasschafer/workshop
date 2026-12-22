@@ -44,6 +44,9 @@ every = "1d"            # how often to check each pack of your own
 after = "02:00"         # time of day to wait for, on this computer's clock
 pace_weeks = 2          # weeks' worth of untried items to keep (at least 5); 0 turns pacing off
 
+# [chess]
+# engine = "stockfish"  # UCI chess engine for `workshop pack analyse` and chess-play
+
 [[snippets]]
 name = "parse ints"
 body = "map read . lines"

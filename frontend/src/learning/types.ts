@@ -68,7 +68,62 @@ export type DeckItem = ItemBase &
         | { ask: "prints"; output: string }
         | { ask: "choice"; choices: string[]; answer: number }
       ))
+    | ({
+        kind: "chess";
+        explanation: string;
+        hint: string | null;
+        evaluations: Record<
+          string,
+          Record<string, { score: { cp: number } | { mate: number }; line?: string[] }>
+        >;
+      } & (
+        | {
+            shape: "line";
+            fen: string;
+            setup: string | null;
+            setup_uci: string | null;
+            side: "white" | "black";
+            moves: string[];
+            moves_uci: string[];
+            goal: "best" | "idea" | "sound";
+            accept: string[][];
+            accept_uci: string[][];
+            gambit: boolean;
+          }
+        | {
+            shape: "choice";
+            fen: string;
+            setup: string | null;
+            setup_uci: string | null;
+            side: "white" | "black";
+            choices: string[];
+            answer: number;
+          }
+        | {
+            shape: "pool";
+            positions: {
+              index: number;
+              id: string;
+              fen: string;
+              moves: string[];
+              rating: number;
+            }[];
+          }
+      ))
   );
+
+export interface DeckChessPlay {
+  key: string;
+  track: TrackId;
+  title: string;
+  minutes: number;
+  fen: string;
+  side: "white" | "black";
+  aim: "win" | "draw" | "sound";
+  strength: number | "full";
+  moves: number;
+  done: boolean;
+}
 
 export interface DeckLessonSource {
   title: string;
@@ -82,13 +137,30 @@ export interface DeckLessonGuess {
   answer: number;
 }
 
-export interface DeckLessonCheck {
-  prompt: string;
-  choices: string[];
-  /** The right choice, counting from 0. */
-  answer: number;
-  explanation: string;
-}
+export type DeckLessonCheck =
+  | {
+      prompt: string;
+      choices: string[];
+      /** The right choice, counting from 0. */
+      answer: number;
+      explanation: string;
+    }
+  | {
+      prompt: string;
+      fen: string;
+      setup: string | null;
+      setup_uci: string | null;
+      position_fen: string;
+      play: string[];
+      play_uci: string[];
+      goal: "best" | "idea";
+      gambit: boolean;
+      explanation: string;
+      evaluations: Record<
+        string,
+        Record<string, { score: { cp: number } | { mate: number }; line?: string[] }>
+      >;
+    };
 
 export interface DeckLessonSegment {
   title: string;
@@ -113,8 +185,8 @@ export interface DeckLesson {
   sources: DeckLessonSource[];
   guesses: DeckLessonGuess[];
   segments: DeckLessonSegment[];
-  explain: string;
-  explain_answer: string;
+  explain: string | null;
+  explain_answer: string | null;
   /** Images referenced in segments, keyed by their relative path inside the lesson's directory. */
   images: Record<string, DeckLessonImage>;
 }
@@ -196,6 +268,8 @@ export interface Deck {
   /** Labs in the packs, to list in their tracks; working through one needs the server. Missing
    * from decks saved by an older Workshop. */
   labs?: DeckLab[];
+  /** Chess-play items in the packs, to list in their tracks. */
+  chess_plays?: DeckChessPlay[];
   schedules: Record<string, ItemSchedule>;
   flags: Record<string, { at: number; note: string | null }>;
   /** Where each item that's ever been retired stands. Decks saved on a device by an older

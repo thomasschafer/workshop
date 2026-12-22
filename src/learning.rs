@@ -19,7 +19,10 @@ use workshop_learning::{
     RetirementChange, SkillMastery, Store, TrackPlan,
 };
 use workshop_pack::number::Tolerance;
-use workshop_pack::{Content, FollowUps, ImageData, Item, Lesson, Pack};
+use workshop_pack::{
+    CheckKind, ChessChoice, ChessLine, ChessPool, ChessShape, Content, FollowUps, ImageData, Item,
+    Lesson, Pack,
+};
 use workshop_tracks::{Priority, Step, Track, TrackIcon, TrackId};
 
 use crate::config::LearningConfig;
@@ -29,6 +32,9 @@ use crate::tracks::Destination;
 /// How many questions the deck has ready from each mental maths template, for practising
 /// offline. Once they're used up, the app starts them again.
 const INSTANCES: u64 = 12;
+
+/// How many positions from a chess pool item are included in the deck at a time.
+const CHESS_POOL_BATCH: usize = 5;
 
 pub struct Learning {
     store: Store,
@@ -52,6 +58,8 @@ pub struct Deck {
     /// The labs, to list in their tracks. Working through one needs the server, so only what
     /// the list shows is here.
     pub labs: Vec<DeckLab>,
+    /// The chess-play positions, to list in their tracks as labs are.
+    pub chess_plays: Vec<DeckChessPlay>,
     pub schedules: BTreeMap<String, ItemSchedule>,
     pub flags: BTreeMap<String, Flag>,
     /// Where each item that's ever been retired stands, so the app leaves retired ones out.
@@ -136,6 +144,48 @@ pub enum DeckContent {
         question: workshop_pack::Question,
         explanation: String,
     },
+    Chess {
+        #[serde(flatten)]
+        shape: DeckChessShape,
+        explanation: String,
+        hint: Option<String>,
+        evaluations: BTreeMap<String, workshop_chess::PositionEval>,
+    },
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "shape", rename_all = "kebab-case")]
+pub enum DeckChessShape {
+    Line(ChessLine),
+    Choice(ChessChoice),
+    Pool { positions: Vec<DeckPoolPosition> },
+}
+
+/// One position drawn from a chess pool item for the deck, carrying its index in the pool as the
+/// attempt `seed`.
+#[derive(Debug, Serialize)]
+pub struct DeckPoolPosition {
+    pub index: usize,
+    pub id: String,
+    pub fen: String,
+    pub moves: Vec<String>,
+    pub rating: u16,
+}
+
+/// A chess-play item, as its track lists it alongside labs.
+#[derive(Debug, Serialize)]
+pub struct DeckChessPlay {
+    /// `pack/item`.
+    pub key: String,
+    pub track: TrackId,
+    pub title: String,
+    pub minutes: u32,
+    pub fen: String,
+    pub side: workshop_chess::Color,
+    pub aim: workshop_pack::PlayAim,
+    pub strength: workshop_chess::Strength,
+    pub moves: u32,
+    pub done: bool,
 }
 
 /// A lab, as its track lists it.
@@ -170,8 +220,8 @@ pub struct DeckLesson {
     pub sources: Vec<DeckLessonSource>,
     pub guesses: Vec<DeckLessonGuess>,
     pub segments: Vec<DeckLessonSegment>,
-    pub explain: String,
-    pub explain_answer: String,
+    pub explain: Option<String>,
+    pub explain_answer: Option<String>,
     /// Images referenced in segments, keyed by their relative path inside the lesson's directory.
     pub images: BTreeMap<String, DeckLessonImage>,
 }
@@ -191,12 +241,28 @@ pub struct DeckLessonGuess {
 }
 
 #[derive(Debug, Serialize)]
-pub struct DeckLessonCheck {
-    pub prompt: String,
-    pub choices: Vec<String>,
-    /// The right choice, counting from 0.
-    pub answer: usize,
-    pub explanation: String,
+#[serde(untagged)]
+pub enum DeckLessonCheck {
+    Choice {
+        prompt: String,
+        choices: Vec<String>,
+        /// The right choice, counting from 0.
+        answer: usize,
+        explanation: String,
+    },
+    Move {
+        prompt: String,
+        fen: String,
+        setup: Option<String>,
+        setup_uci: Option<String>,
+        position_fen: String,
+        play: Vec<String>,
+        play_uci: Vec<String>,
+        goal: workshop_pack::MoveCheckGoal,
+        gambit: bool,
+        explanation: String,
+        evaluations: BTreeMap<String, workshop_chess::PositionEval>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -336,7 +402,24 @@ fn item_answer_and_explanation(item: &Item) -> (String, Option<String>) {
             };
             (answer, Some(reading.explanation.clone()))
         }
-        _ => (String::new(), None),
+        Content::Chess(chess) => {
+            let answer = match &chess.shape {
+                ChessShape::Line(line) => line.moves.join(" "),
+                ChessShape::Choice(choice) => choice
+                    .choices
+                    .get(choice.answer)
+                    .cloned()
+                    .unwrap_or_else(|| format!("choice {}", choice.answer + 1)),
+                ChessShape::Pool(pool) => format!("pool of {} positions", pool.positions.len()),
+            };
+            (answer, Some(chess.explanation.clone()))
+        }
+        Content::ChessPlay(play) => (play.summary(), Some(play.explanation.clone())),
+        Content::Coding(_)
+        | Content::Review(_)
+        | Content::Design { .. }
+        | Content::Lesson(_)
+        | Content::Lab(_) => (String::new(), None),
     }
 }
 
@@ -455,12 +538,39 @@ impl Learning {
 
     pub fn deck(&self, clock: Clock) -> Result<Deck> {
         let packs = self.packs()?;
+        let packs_by_id: BTreeMap<&str, &Pack> = packs
+            .iter()
+            .map(|pack| (pack.manifest.id.as_str(), pack))
+            .collect();
         let shorts = shorts(&packs);
         let counts = self.store.attempt_counts()?;
         let schedules = self.store.schedules()?;
+        let all_attempts = self.store.all_attempts()?;
+        let chess_level = learner_chess_level(&packs, &all_attempts);
+        let mut attempts_by_item: BTreeMap<&str, Vec<&Attempt>> = BTreeMap::new();
+        for attempt in &all_attempts {
+            attempts_by_item
+                .entry(attempt.item.as_str())
+                .or_default()
+                .push(attempt);
+        }
         let items = shorts
             .iter()
-            .map(|short| deck_item(short, counts.get(&short.key).copied().unwrap_or(0)))
+            .map(|short| {
+                let evals = packs_by_id
+                    .get(pack_of(&short.key))
+                    .and_then(|pack| pack.chess_evaluations.as_ref());
+                let item_attempts = attempts_by_item
+                    .get(short.key.as_str())
+                    .map_or(&[][..], Vec::as_slice);
+                deck_item(
+                    short,
+                    counts.get(&short.key).copied().unwrap_or(0),
+                    evals,
+                    chess_level,
+                    item_attempts,
+                )
+            })
             .collect::<Result<Vec<_>>>()?;
         let refs = item_refs(&shorts);
         let retirements = self.store.retirements()?;
@@ -484,7 +594,12 @@ impl Learning {
         let lesson_items = lessons(&packs);
         let deck_lessons: Vec<DeckLesson> = lesson_items
             .iter()
-            .map(deck_lesson)
+            .map(|short| {
+                let evals = packs_by_id
+                    .get(pack_of(&short.key))
+                    .and_then(|pack| pack.chess_evaluations.as_ref());
+                deck_lesson(short, evals)
+            })
             .collect::<Result<Vec<_>>>()?;
         let labs = practised
             .iter()
@@ -501,6 +616,26 @@ impl Learning {
                         .lesson
                         .as_ref()
                         .map(|lesson| format!("{}/{lesson}", pack_of(&short.key))),
+                    done: counts.get(&short.key).is_some_and(|&n| n > 0),
+                })
+            })
+            .collect();
+        let chess_plays = practised
+            .iter()
+            .filter_map(|short| {
+                let Content::ChessPlay(play) = &short.item.content else {
+                    return None;
+                };
+                Some(DeckChessPlay {
+                    key: short.key.clone(),
+                    track: short.item.track.clone(),
+                    title: short.item.label(),
+                    minutes: short.item.minutes,
+                    fen: play.fen.clone(),
+                    side: play.side,
+                    aim: play.aim,
+                    strength: play.strength,
+                    moves: play.moves,
                     done: counts.get(&short.key).is_some_and(|&n| n > 0),
                 })
             })
@@ -556,6 +691,7 @@ impl Learning {
             items,
             lessons: deck_lessons,
             labs,
+            chess_plays,
             schedules: schedules
                 .into_iter()
                 .filter(|(key, _)| keys.contains(key.as_str()))
@@ -1092,7 +1228,7 @@ fn lessons(packs: &[Pack]) -> Vec<Short<'_>> {
 }
 
 /// The items there's practice of: the short ones, coding problems, work in a codebase, design
-/// prompts and labs. Lessons aren't scheduled or counted towards mastery.
+/// prompts, labs and chess-play positions. Lessons aren't scheduled or counted towards mastery.
 fn practised(packs: &[Pack]) -> Vec<Short<'_>> {
     items_where(packs, |item| {
         item.kind.is_short()
@@ -1102,6 +1238,7 @@ fn practised(packs: &[Pack]) -> Vec<Short<'_>> {
                     | workshop_pack::Kind::Codebase
                     | workshop_pack::Kind::Design
                     | workshop_pack::Kind::Lab
+                    | workshop_pack::Kind::ChessPlay
             )
     })
 }
@@ -1240,7 +1377,133 @@ fn problems(packs: &[Pack]) -> Vec<String> {
         .collect()
 }
 
-fn deck_item(short: &Short<'_>, attempts: u64) -> Result<DeckItem> {
+/// Estimates the learner's chess level across all rated pool attempts in chronological order.
+fn learner_chess_level(packs: &[Pack], attempts: &[Attempt]) -> f64 {
+    let mut pools: BTreeMap<String, &ChessPool> = BTreeMap::new();
+    for pack in packs {
+        for item in &pack.items {
+            if let Content::Chess(chess) = &item.content
+                && let ChessShape::Pool(pool) = &chess.shape
+            {
+                pools.insert(format!("{}/{}", pack.manifest.id, item.id), pool);
+            }
+        }
+    }
+    if pools.is_empty() {
+        return workshop_chess::INITIAL_LEVEL;
+    }
+    let mut rated: Vec<(i64, &str, workshop_chess::RatedAttempt)> = attempts
+        .iter()
+        .filter_map(|attempt| {
+            let pool = pools.get(&attempt.item)?;
+            let index = usize::try_from(attempt.seed?).ok()?;
+            let pos = pool.positions.get(index)?;
+            Some((
+                attempt.answered_at,
+                attempt.id.as_str(),
+                workshop_chess::RatedAttempt {
+                    rating: pos.rating,
+                    solved: attempt.rating != Rating::Again,
+                },
+            ))
+        })
+        .collect();
+    rated.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(b.1)));
+    let ordered: Vec<workshop_chess::RatedAttempt> = rated.into_iter().map(|(_, _, r)| r).collect();
+    workshop_chess::estimate_level(&ordered)
+}
+
+/// Picks up to [`CHESS_POOL_BATCH`] position indices from `pool`: a failed position first (if
+/// any), then unseen positions nearest `target_rating(level)`, then any remaining failed and
+/// least-recently-solved positions if fewer than the batch size are unseen.
+fn select_pool_positions(pool: &ChessPool, attempts: &[&Attempt], level: f64) -> Vec<usize> {
+    let target = workshop_chess::target_rating(level);
+    let mut latest: BTreeMap<usize, (i64, Rating)> = BTreeMap::new();
+    for attempt in attempts {
+        let Some(index) = attempt.seed.and_then(|s| usize::try_from(s).ok()) else {
+            continue;
+        };
+        if index >= pool.positions.len() {
+            continue;
+        }
+        let replace = latest
+            .get(&index)
+            .is_none_or(|(at, _)| attempt.answered_at >= *at);
+        if replace {
+            latest.insert(index, (attempt.answered_at, attempt.rating));
+        }
+    }
+
+    let mut failed: Vec<(usize, i64)> = Vec::new();
+    let mut unseen: Vec<usize> = Vec::new();
+    let mut solved: Vec<(usize, i64)> = Vec::new();
+    for index in 0..pool.positions.len() {
+        match latest.get(&index) {
+            None => unseen.push(index),
+            Some((at, Rating::Again)) => failed.push((index, *at)),
+            Some((at, _)) => solved.push((index, *at)),
+        }
+    }
+
+    let dist = |index: usize| pool.positions[index].rating.abs_diff(target);
+    failed.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    unseen.sort_by(|&a, &b| dist(a).cmp(&dist(b)).then_with(|| a.cmp(&b)));
+    solved.sort_by(|a, b| {
+        a.1.cmp(&b.1)
+            .then_with(|| dist(a.0).cmp(&dist(b.0)))
+            .then_with(|| a.0.cmp(&b.0))
+    });
+
+    let batch = CHESS_POOL_BATCH.min(pool.positions.len());
+    let mut chosen = Vec::with_capacity(batch);
+    if let Some((first_failed, _)) = failed.first() {
+        chosen.push(*first_failed);
+    }
+    for index in unseen {
+        if chosen.len() >= batch {
+            break;
+        }
+        chosen.push(index);
+    }
+    for (index, _) in failed.into_iter().skip(1) {
+        if chosen.len() >= batch {
+            break;
+        }
+        chosen.push(index);
+    }
+    for (index, _) in solved {
+        if chosen.len() >= batch {
+            break;
+        }
+        chosen.push(index);
+    }
+    chosen
+}
+
+fn collect_evaluations(
+    positions: impl IntoIterator<Item = workshop_chess::Position>,
+    pack_evals: Option<&workshop_chess::Evaluations>,
+) -> BTreeMap<String, workshop_chess::PositionEval> {
+    let mut out = BTreeMap::new();
+    let Some(pack_evals) = pack_evals else {
+        return out;
+    };
+    for pos in positions {
+        let key = pos.key();
+        if let Some(eval) = pack_evals.positions.get(&key) {
+            out.entry(key).or_insert_with(|| eval.clone());
+        }
+    }
+    out
+}
+
+fn deck_item(
+    short: &Short<'_>,
+    attempts: u64,
+    pack_evals: Option<&workshop_chess::Evaluations>,
+    chess_level: f64,
+    item_attempts: &[&Attempt],
+) -> Result<DeckItem> {
     let item = short.item;
     let content = match &item.content {
         Content::Card {
@@ -1279,11 +1542,52 @@ fn deck_item(short: &Short<'_>, attempts: u64) -> Result<DeckItem> {
             question: reading.question.clone(),
             explanation: reading.explanation.clone(),
         },
+        Content::Chess(chess) => {
+            let (shape, evaluations) = match &chess.shape {
+                ChessShape::Line(line) => {
+                    let positions = line.learner_positions().into_iter().map(|(pos, _, _)| pos);
+                    (
+                        DeckChessShape::Line(line.clone()),
+                        collect_evaluations(positions, pack_evals),
+                    )
+                }
+                ChessShape::Choice(choice) => {
+                    (DeckChessShape::Choice(choice.clone()), BTreeMap::new())
+                }
+                ChessShape::Pool(pool) => {
+                    let indices = select_pool_positions(pool, item_attempts, chess_level);
+                    let mut positions = Vec::with_capacity(indices.len());
+                    let mut needed = Vec::new();
+                    for index in indices {
+                        let p = &pool.positions[index];
+                        needed.extend(p.learner_positions().into_iter().map(|(pos, _)| pos));
+                        positions.push(DeckPoolPosition {
+                            index,
+                            id: p.id.clone(),
+                            fen: p.fen.clone(),
+                            moves: p.moves.clone(),
+                            rating: p.rating,
+                        });
+                    }
+                    (
+                        DeckChessShape::Pool { positions },
+                        collect_evaluations(needed, pack_evals),
+                    )
+                }
+            };
+            DeckContent::Chess {
+                shape,
+                explanation: chess.explanation.clone(),
+                hint: chess.hint.clone(),
+                evaluations,
+            }
+        }
         Content::Coding(_)
         | Content::Design { .. }
         | Content::Review(_)
         | Content::Lesson(_)
-        | Content::Lab(_) => {
+        | Content::Lab(_)
+        | Content::ChessPlay(_) => {
             unreachable!("only short items are in the deck")
         }
     };
@@ -1301,7 +1605,10 @@ fn deck_item(short: &Short<'_>, attempts: u64) -> Result<DeckItem> {
     })
 }
 
-fn deck_lesson(short: &Short<'_>) -> Result<DeckLesson> {
+fn deck_lesson(
+    short: &Short<'_>,
+    pack_evals: Option<&workshop_chess::Evaluations>,
+) -> Result<DeckLesson> {
     let item = short.item;
     let Content::Lesson(Lesson {
         topic: _,
@@ -1310,7 +1617,6 @@ fn deck_lesson(short: &Short<'_>) -> Result<DeckLesson> {
         guesses,
         segments,
         explain,
-        explain_answer,
     }) = &item.content
     else {
         unreachable!("only lessons are built as deck lessons");
@@ -1368,16 +1674,44 @@ fn deck_lesson(short: &Short<'_>) -> Result<DeckLesson> {
             .map(|s| DeckLessonSegment {
                 title: s.title.clone(),
                 body: s.body.clone(),
-                check: s.check.as_ref().map(|c| DeckLessonCheck {
-                    prompt: c.prompt.clone(),
-                    choices: c.choices.clone(),
-                    answer: c.answer,
-                    explanation: c.explanation.clone(),
+                check: s.check.as_ref().map(|c| match &c.kind {
+                    CheckKind::Choice { choices, answer } => DeckLessonCheck::Choice {
+                        prompt: c.prompt.clone(),
+                        choices: choices.clone(),
+                        answer: *answer,
+                        explanation: c.explanation.clone(),
+                    },
+                    CheckKind::Move {
+                        fen,
+                        setup,
+                        setup_uci,
+                        position_fen,
+                        play,
+                        play_uci,
+                        goal,
+                        gambit,
+                    } => {
+                        let pos = workshop_chess::Position::from_fen(position_fen)
+                            .expect("validated on parse");
+                        DeckLessonCheck::Move {
+                            prompt: c.prompt.clone(),
+                            fen: fen.clone(),
+                            setup: setup.clone(),
+                            setup_uci: setup_uci.clone(),
+                            position_fen: position_fen.clone(),
+                            play: play.clone(),
+                            play_uci: play_uci.clone(),
+                            goal: *goal,
+                            gambit: *gambit,
+                            explanation: c.explanation.clone(),
+                            evaluations: collect_evaluations([pos], pack_evals),
+                        }
+                    }
                 }),
             })
             .collect(),
-        explain: explain.clone(),
-        explain_answer: explain_answer.clone(),
+        explain: explain.as_ref().map(|e| e.prompt.clone()),
+        explain_answer: explain.as_ref().map(|e| e.answer.clone()),
         images,
     })
 }
@@ -1452,18 +1786,26 @@ fn design_track(
     Track::built_in(TrackId::SystemDesign, parts.join(" · "), destination, None).with_long(long)
 }
 
-/// A track's plan without its labs, which its practice screen lists apart from what's due and
-/// new, so the track's summary counts what's practised in it.
+/// A track's plan without its labs and chess-play positions, which its practice screen lists
+/// apart from what's due and new, so the track's summary counts what's practised in it.
 fn without_labs(plan: &TrackPlan, planned: &Planned) -> TrackPlan {
-    let not_lab = |key: &&String| {
-        planned
-            .item(key)
-            .is_none_or(|item| item.kind != workshop_pack::Kind::Lab)
+    let not_listed = |key: &&String| {
+        planned.item(key).is_none_or(|item| {
+            !matches!(
+                item.kind,
+                workshop_pack::Kind::Lab | workshop_pack::Kind::ChessPlay
+            )
+        })
     };
     TrackPlan {
-        due: plan.due.iter().filter(not_lab).cloned().collect(),
-        new: plan.new.iter().filter(not_lab).cloned().collect(),
-        new_waiting: plan.new_waiting.iter().filter(not_lab).cloned().collect(),
+        due: plan.due.iter().filter(not_listed).cloned().collect(),
+        new: plan.new.iter().filter(not_listed).cloned().collect(),
+        new_waiting: plan
+            .new_waiting
+            .iter()
+            .filter(not_listed)
+            .cloned()
+            .collect(),
         ..plan.clone()
     }
 }
@@ -1985,8 +2327,9 @@ mod tests {
     fn deals_every_short_item_of_the_sample_pack() {
         let dir = tempfile::tempdir().unwrap();
         let deck = learning(dir.path()).deck(clock(NOW)).unwrap();
-        // Coding problems aren't short, so aren't in it; code to read is.
-        assert_eq!(deck.items.len(), 51);
+        // Coding problems and chess-play aren't short, so aren't in it; code to read and chess are.
+        assert_eq!(deck.items.len(), 54);
+        assert_eq!(deck.chess_plays.len(), 1);
         assert!(deck.problems.is_empty());
         // Every track with something to practise, so a track of problems alone has its name.
         let names: Vec<&str> = deck.tracks.iter().map(|t| t.name.as_str()).collect();
@@ -1998,6 +2341,7 @@ mod tests {
                 "System design",
                 "Mental maths",
                 "Review",
+                "Chess",
                 "Estimation"
             ]
         );
@@ -2737,5 +3081,139 @@ mod tests {
             again.lesson_completions.get("p/first"),
             Some(&vec![NOW - 1000, NOW])
         );
+    }
+
+    #[test]
+    fn deck_includes_chess_evaluations_pool_selection_and_chess_plays() {
+        let dir = tempfile::tempdir().unwrap();
+        let pack_dir = dir.path().join("chess-pack");
+        std::fs::create_dir_all(pack_dir.join("items/pool")).unwrap();
+        std::fs::write(
+            pack_dir.join("pack.toml"),
+            r#"
+id = "p"
+name = "P"
+track = "chess"
+
+[[skills]]
+id = "tactics"
+name = "Tactics"
+
+[[tracks]]
+id = "chess"
+name = "Chess"
+"#,
+        )
+        .unwrap();
+
+        // A 7-position pool with distinct ratings so we can check failed-first + nearest-level.
+        let puzzles = [
+            (
+                "p0",
+                "6k1/5ppp/8/8/8/8/8/4R1K1 b - - 0 1",
+                "g8h8 e1e8",
+                600u16,
+            ),
+            ("p1", "6k1/5ppp/8/8/8/8/8/3R2K1 b - - 0 1", "g8h8 d1d8", 850),
+            ("p2", "6k1/5ppp/8/8/8/8/8/2R3K1 b - - 0 1", "g8h8 c1c8", 900),
+            ("p3", "6k1/5ppp/8/8/8/8/8/1R4K1 b - - 0 1", "g8h8 b1b8", 920),
+            ("p4", "6k1/5ppp/8/8/8/8/8/R5K1 b - - 0 1", "g8h8 a1a8", 960),
+            ("p5", "6k1/5ppp/8/8/8/8/8/4R2K b - - 0 1", "g8h8 e1e8", 1200),
+            (
+                "p6",
+                "5k2/5ppp/8/8/8/8/8/4R1K1 b - - 0 1",
+                "f8g8 e1e8",
+                1600,
+            ),
+        ];
+        let mut csv = String::from("id,fen,moves,rating\n");
+        let mut evals = workshop_chess::Evaluations::new("FakeFish", 16);
+        for (id, fen, moves, rating) in puzzles {
+            csv.push_str(&format!("{id},{fen},{moves},{rating}\n"));
+            let mut pos = workshop_chess::Position::from_fen(fen).unwrap();
+            let mv_list: Vec<&str> = moves.split_whitespace().collect();
+            let setup = pos.parse_uci(mv_list[0]).unwrap();
+            pos = pos.play(setup).unwrap();
+            let mut map = workshop_chess::PositionEval::new();
+            for lm in pos.legal_moves() {
+                let uci = lm.uci();
+                let score = if uci == mv_list[1] {
+                    workshop_chess::Score::Mate(1)
+                } else {
+                    workshop_chess::Score::Cp(0)
+                };
+                map.insert(
+                    uci,
+                    workshop_chess::MoveEval {
+                        score,
+                        line: Vec::new(),
+                    },
+                );
+            }
+            evals.positions.insert(pos.key(), map);
+        }
+        std::fs::write(pack_dir.join("items/pool/positions.csv"), csv).unwrap();
+        std::fs::write(
+            pack_dir.join("items/pool/item.md"),
+            "+++\nkind = \"chess\"\nskills = [\"tactics\"]\npool = \"positions.csv\"\n+++\nMate in one.\n\n## Explanation\n\nBack-rank mate.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pack_dir.join("items/play.md"),
+            "+++\nkind = \"chess-play\"\nskills = [\"tactics\"]\nfen = \"6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1\"\nside = \"white\"\naim = \"win\"\nstrength = 1200\nmoves = 20\n+++\nConvert the rook.\n\n## Explanation\n\nTrade down.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            pack_dir.join("chess-evaluations.json"),
+            evals.to_json_string().unwrap(),
+        )
+        .unwrap();
+
+        let cfg = LearningConfig {
+            packs: vec![pack_dir],
+            sample_pack: false,
+            daily_reviews: 40,
+            daily_new: 10,
+            daily_lessons: 1,
+            weekly_minutes: 90,
+            desired_retention: 0.9,
+        };
+        let learning = Learning::open(&cfg, dir.path()).unwrap();
+
+        // Fail p6 (index 6, rating 1600): learner level starts at 1000 and drops slightly
+        // (~997), so target rating is ~897. Next 5 should be p6 first (failed), then the 4
+        // unseen positions nearest 897: p2 (900), p3 (920), p1 (850), p4 (960).
+        learning
+            .record(
+                &[Attempt {
+                    id: "fail-p6-01".to_owned(),
+                    item: "p/pool".to_owned(),
+                    answered_at: NOW - 1000,
+                    duration_ms: 5000,
+                    rating: Rating::Again,
+                    response: Some("e1a1".to_owned()),
+                    seed: Some(6),
+                }],
+                NOW,
+            )
+            .unwrap();
+
+        let deck = learning.deck(clock(NOW)).unwrap();
+        assert!(deck.problems.is_empty(), "{:?}", deck.problems);
+        assert_eq!(deck.chess_plays.len(), 1);
+        assert_eq!(deck.chess_plays[0].key, "p/play");
+        assert_eq!(deck.items.len(), 1);
+        let DeckContent::Chess {
+            shape: DeckChessShape::Pool { positions },
+            evaluations,
+            ..
+        } = &deck.items[0].content
+        else {
+            panic!("expected chess pool in deck");
+        };
+        let ids: Vec<&str> = positions.iter().map(|p| p.id.as_str()).collect();
+        assert_eq!(ids, vec!["p6", "p2", "p3", "p1", "p4"]);
+        assert_eq!(positions[0].index, 6);
+        assert_eq!(evaluations.len(), 5);
     }
 }

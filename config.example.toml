@@ -130,6 +130,11 @@ after = "02:00"
 # pacing off so every scheduled check runs.
 pace_weeks = 2
 
+# External UCI chess engine, such as Stockfish, for `workshop pack analyse` and playing against
+# the engine. Uses `stockfish` on PATH when unset.
+# [chess]
+# engine = "stockfish"
+
 # Snippets you can insert by saying "snippet <name>", or from the snippet menu.
 # [[snippets]]
 # name = "parse ints"

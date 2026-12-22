@@ -1,0 +1,6 @@
+id,fen,moves,rating
+br-1,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d2 e1e8,700
+br-2,3r2k1/5ppp/8/8/8/8/5PPP/2R3K1 w - - 0 1,c1c7 d8d1,800
+br-3,6k1/3q1ppp/8/8/8/3P4/5PPP/4Q1K1 b - - 0 1,d7d3 e1e8,900
+br-4,r5k1/5ppp/8/1q6/8/8/1P2RPPP/4R1K1 b - - 0 1,b5b2 e2e8 a8e8 e1e8,1000
+br-5,3r2k1/p2r1ppp/8/8/3Q4/8/5PPP/R5K1 w - - 0 1,d4a7 d7d1 a1d1 d8d1,1100

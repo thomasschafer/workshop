@@ -8,6 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+workshop-chess.workspace = true
 workshop-tracks.workspace = true
 anyhow.workspace = true
 futures-util.workspace = true

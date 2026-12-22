@@ -56,7 +56,15 @@ impl workshop_pack::Programs for Checker {
                 }
                 Content::Coding(coding) => check_coding(&self.runtime, coding, &cancel).await,
                 Content::Reading(reading) => check_reading(&self.runtime, reading, &cancel).await,
-                _ => Ok(Verdict::Passed("has no programs to run".to_owned())),
+                Content::Card { .. }
+                | Content::MentalMaths(_)
+                | Content::Probability(_)
+                | Content::Review(_)
+                | Content::Design { .. }
+                | Content::Lesson(_)
+                | Content::Lab(_)
+                | Content::Chess(_)
+                | Content::ChessPlay(_) => Ok(Verdict::Passed("has no programs to run".to_owned())),
             };
             checked.unwrap_or_else(|err| Verdict::Failed(format!("{err:#}")))
         })

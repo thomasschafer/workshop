@@ -26,6 +26,21 @@ struct RawConfig {
     editor: EditorConfig,
     learning: RawLearningConfig,
     author: RawAuthorConfig,
+    chess: RawChessConfig,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+struct RawChessConfig {
+    engine: Option<String>,
+}
+
+/// Chess engine settings, for `workshop pack analyse` and playing against the engine.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ChessConfig {
+    /// Path or program name of a UCI chess engine such as Stockfish. Uses `stockfish` on `PATH`
+    /// when unset.
+    pub engine: Option<PathBuf>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -433,6 +448,7 @@ pub struct Config {
     pub editor: EditorConfig,
     pub learning: LearningConfig,
     pub author: AuthorConfig,
+    pub chess: ChessConfig,
 }
 
 impl Config {
@@ -594,6 +610,14 @@ impl Config {
             .iter()
             .map(|dir| files::expand_home(dir))
             .collect::<Result<Vec<_>>>()?;
+        let chess_engine = raw
+            .chess
+            .engine
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(files::expand_home)
+            .transpose()?;
 
         Ok(Self {
             server: raw.server,
@@ -617,6 +641,9 @@ impl Config {
                 desired_retention: learning.desired_retention,
             },
             author,
+            chess: ChessConfig {
+                engine: chess_engine,
+            },
         })
     }
 }
@@ -841,5 +868,16 @@ mod tests {
         "#;
         let config = Config::parse(source).unwrap();
         assert_eq!(config.providers["claude"].command[0], "fake");
+    }
+
+    #[test]
+    fn reads_chess_engine_config() {
+        assert_eq!(Config::parse("").unwrap().chess.engine, None);
+        let custom = Config::parse("[chess]\nengine = \"/usr/local/bin/stockfish\"").unwrap();
+        assert_eq!(
+            custom.chess.engine,
+            Some(PathBuf::from("/usr/local/bin/stockfish"))
+        );
+        assert!(Config::parse("[chess]\nunknown = true").is_err());
     }
 }

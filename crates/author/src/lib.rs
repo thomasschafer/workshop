@@ -1198,7 +1198,15 @@ fn numeric_mismatch(item: &Item, solved: &str) -> Option<String> {
                 .ok()?;
             (instance.answer, template.tolerance)
         }
-        _ => return None,
+        Content::Card { .. }
+        | Content::Coding(_)
+        | Content::Reading(_)
+        | Content::Review(_)
+        | Content::Design { .. }
+        | Content::Lesson(_)
+        | Content::Lab(_)
+        | Content::Chess(_)
+        | Content::ChessPlay(_) => return None,
     };
     (!tolerance.allows(expected, given)).then(|| {
         format!(
@@ -1586,7 +1594,15 @@ fn blind_prompt(item: &Item) -> String {
         }
         // Every part of a problem in parts, as the learner sees each in turn.
         Content::Coding(coding) => out.push_str(coding.statement(coding.last()).trim()),
-        _ => out.push_str(item.prompt.trim()),
+        Content::Card { .. }
+        | Content::Probability(_)
+        | Content::Reading(_)
+        | Content::Review(_)
+        | Content::Design { .. }
+        | Content::Lesson(_)
+        | Content::Lab(_)
+        | Content::Chess(_)
+        | Content::ChessPlay(_) => out.push_str(item.prompt.trim()),
     }
     out.push_str("\n</question>\n");
     match &item.content {
@@ -1647,7 +1663,37 @@ fn blind_prompt(item: &Item) -> String {
                 }
             }
         }
-        _ => {}
+        Content::Chess(chess) => match &chess.shape {
+            workshop_pack::ChessShape::Line(line) => {
+                out.push_str(&format!("\nPosition (FEN): {}\n", line.fen));
+                if let Some(setup) = &line.setup {
+                    out.push_str(&format!("Opponent plays: {setup}\n"));
+                }
+            }
+            workshop_pack::ChessShape::Choice(choice) => {
+                out.push_str(&format!("\nPosition (FEN): {}\n", choice.fen));
+                if let Some(setup) = &choice.setup {
+                    out.push_str(&format!("Opponent plays: {setup}\n"));
+                }
+                out.push_str("\nChoices:\n");
+                for (n, c) in choice.choices.iter().enumerate() {
+                    out.push_str(&format!("{}. {c}\n", n + 1));
+                }
+            }
+            workshop_pack::ChessShape::Pool(_) => {}
+        },
+        Content::ChessPlay(play) => {
+            out.push_str(&format!(
+                "\nPosition (FEN): {}\nSide: {}\n",
+                play.fen, play.side
+            ));
+        }
+        Content::Card { .. }
+        | Content::MentalMaths(_)
+        | Content::Probability(_)
+        | Content::Design { .. }
+        | Content::Lesson(_)
+        | Content::Lab(_) => {}
     }
     out.push_str(
         "\nReply with JSON: {\"answer\": your answer, as a number where it's one, \"working\": brief working, \"unclear\": [anything you had to guess at]}",

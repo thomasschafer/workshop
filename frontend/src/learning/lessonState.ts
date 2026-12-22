@@ -4,6 +4,7 @@ import type { Marked } from "../grading/types";
 import {
   checkedSegments,
   clampKnowCheck,
+  isChoiceCheck,
   type KnowCheck,
   lessonStartAfterMiss,
   startKnowCheck,
@@ -76,10 +77,12 @@ export function clampProgress(lesson: DeckLesson, saved: LessonProgress): Lesson
     }
   } else if (stage.kind === "segment") {
     if (lesson.segments.length === 0) {
-      stage = { kind: "explain" };
+      stage = lesson.explain === null ? { kind: "recap" } : { kind: "explain" };
     } else {
       stage = { kind: "segment", index: Math.min(Math.max(0, stage.index), maxSegment) };
     }
+  } else if (stage.kind === "explain" && lesson.explain === null) {
+    stage = { kind: "recap" };
   }
   return { ...saved, stage, reachedSegment, knowCheck: clampKnowCheck(lesson, saved.knowCheck) };
 }
@@ -173,7 +176,7 @@ export function goToSegment(
   return { ...progress, stage: { kind: "segment", index: clamped } };
 }
 
-/** Advances from a segment to the next segment, or to the explain step after the last segment. */
+/** Advances from a segment to the next segment, or to the explain step (or recap if none) after the last segment. */
 export function advanceFromSegment(
   lesson: DeckLesson,
   progress: LessonProgress,
@@ -187,7 +190,7 @@ export function advanceFromSegment(
       reachedSegment: Math.max(progress.reachedSegment, nextIndex),
     };
   }
-  return { ...progress, stage: { kind: "explain" } };
+  return { ...progress, stage: lesson.explain === null ? { kind: "recap" } : { kind: "explain" } };
 }
 
 /** Stamps a completion id on the progress if one hasn't been recorded yet. */
@@ -233,7 +236,8 @@ export function lessonAfterKnowCheck(lesson: DeckLesson, progress: LessonProgres
   for (const segment of checkedSegments(lesson)) {
     if (checks[segment] !== undefined) continue;
     const answer = check.answers[segment];
-    if (answer !== undefined && answer === lesson.segments[segment]?.check?.answer) {
+    const segCheck = lesson.segments[segment]?.check;
+    if (answer !== undefined && isChoiceCheck(segCheck) && answer === segCheck.answer) {
       checks[segment] = answer;
     }
   }

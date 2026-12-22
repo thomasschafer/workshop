@@ -12,7 +12,7 @@ To try it before logging in, or outside December, open the practice puzzle from 
 
 ## Packs and practice
 
-Besides Advent of Code, Workshop practises short items from a pack: review cards you mark yourself, mental maths with fresh numbers each time, and probability questions with exact answers. A pack is a directory of Markdown files, usually a git repo of your own; [packs.md](packs.md) describes the format. Until you configure one, Workshop uses its small sample pack.
+Besides Advent of Code, Workshop practises short items from a pack: review cards you mark yourself, mental maths with fresh numbers each time, probability questions with exact answers, code to read, and chess tactics and position drills. A pack is a directory of Markdown files, usually a git repo of your own; [packs.md](packs.md) describes the format. Until you configure one, Workshop uses its small sample pack.
 
 Practice runs straight from one item to the next until there's nothing left in the track for now, showing how many you've done in this sitting and this week's minutes above each item. Each answer is saved as you give it, so you can stop at any moment. Items come back when you're due to forget them, scheduled with [FSRS](https://github.com/open-spaced-repetition/fsrs4anki/wiki/The-Algorithm). Continue puts due reviews first, up to a daily limit, and the home screen counts your practice towards a weekly target rather than a streak.
 
@@ -36,7 +36,13 @@ The Coding track has problems to solve in Python, Rust or Haskell, fully on a ph
 
 A tutor gives hints that don't give the problem away, through your discussion model. Problems come back for review as a short twist on them, posed by the tutor and marked by the grader, or solved again if they went badly; a problem you rate easy is retired, and the author writes harder ones in its skills. Code to read asks what it prints, what's wrong with it or what it costs, and works offline; running code and the tutor need the server. Answered right, code to read or a probability question can be retired as too easy, so it isn't learnt by heart, and the author writes harder variants of it.
 
-`workshop pack check` checks every item in a pack: that it can be read, that a probability question's simulation agrees with its answer, that a mental maths template makes sensible questions, that a coding problem's solutions pass its tests and agree with its brute force on random inputs, and that code to read does what its answer says.
+`workshop pack check` checks every item in a pack: that it can be read, that a probability question's simulation agrees with its answer, that a mental maths template makes sensible questions, that a coding problem's solutions pass its tests and agree with its brute force on random inputs, that code to read does what its answer says, and that chess items and move checks match the pack's `chess-evaluations.json`.
+
+## Chess
+
+Packs can include chess lines to play, multiple-choice questions about positions, pools of rated tactics sharing one pattern, and positions to play out against an external UCI engine such as Stockfish (`chess-play`). Lessons can embed fenced ```` ```chess ```` diagrams and ask for a move on the board as a segment check.
+
+Each move's verdict (Best, Good, Inaccuracy, Mistake or Blunder) comes from how much expected win chance it loses against the best move in `chess-evaluations.json`, generated ahead of time with `workshop pack analyse` so practising short items works offline without running an engine. For rated pools, Workshop estimates your level from past attempts as Elo games and draws failed positions first, then unseen ones near your target level.
 
 
 ## Design sessions and timed rounds

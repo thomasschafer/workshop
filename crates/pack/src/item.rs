@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 use workshop_tracks::TrackId;
 
+use crate::chess::{Chess, ChessFields, ChessPlay, ChessPlayFields, validate_chess_blocks};
 use crate::code::{Coding, CodingFields, MAX_PARTS, PartText, Reading, ReadingFields};
 use crate::lab::{Lab, LabFields};
 use crate::lesson::{Lesson, LessonFields, LessonRef};
@@ -39,13 +40,20 @@ pub enum Kind {
     /// A hands-on exercise the learner carries out on a machine of their own, recording what
     /// they ran and saw, marked by the grader against what each step should show.
     Lab,
+    /// A short chess item: a line to play, a question about a position, or a pool of rated
+    /// positions sharing one pattern.
+    Chess,
+    /// A chess position to play out against an engine.
+    ChessPlay,
 }
 
 impl Kind {
     /// The track an item of this kind is in, unless it says otherwise.
     pub fn default_track(self) -> TrackId {
         match self {
-            Self::Card | Self::Lesson | Self::Lab => TrackId::Review,
+            Self::Card | Self::Lesson | Self::Lab | Self::Chess | Self::ChessPlay => {
+                TrackId::Review
+            }
             Self::MentalMaths => TrackId::MentalMaths,
             Self::Probability => TrackId::Probability,
             Self::Coding | Self::Reading | Self::Codebase => TrackId::Coding,
@@ -63,10 +71,11 @@ impl Kind {
     /// Roughly how many minutes an item of this kind takes, unless it says.
     fn default_minutes(self) -> u32 {
         match self {
-            Self::Card | Self::MentalMaths => 1,
+            Self::Card | Self::MentalMaths | Self::Chess => 1,
             Self::Reading => 2,
             Self::Probability => 3,
             Self::Lesson => 4,
+            Self::ChessPlay => 5,
             Self::Coding | Self::Codebase => 20,
             Self::Design => 30,
             Self::Lab => 40,
@@ -77,7 +86,7 @@ impl Kind {
     pub fn is_short(self) -> bool {
         matches!(
             self,
-            Self::Card | Self::MentalMaths | Self::Probability | Self::Reading
+            Self::Card | Self::MentalMaths | Self::Probability | Self::Reading | Self::Chess
         )
     }
 
@@ -142,6 +151,8 @@ impl Kind {
             // Labs have arbitrary step headings too, between `Setup` and `Explain`, handled by
             // `split_lesson_sections` and `Lab::new`.
             Self::Lab => &[("Setup", true), ("Explain", true), ("Explain answer", true)],
+            Self::Chess => &[("Explanation", true), ("Hint", false)],
+            Self::ChessPlay => &[("Explanation", true), ("Hint", false)],
         }
     }
 }
@@ -195,6 +206,8 @@ pub enum Content {
     },
     Lesson(Lesson),
     Lab(Lab),
+    Chess(Chess),
+    ChessPlay(ChessPlay),
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -446,6 +459,11 @@ impl Item {
                 "a lab is listed in its track's practice screen, so it can't be in the {track} track"
             ));
         }
+        if common.kind == Kind::ChessPlay && !matches!(track, TrackId::Review | TrackId::Pack(_)) {
+            return Err(format!(
+                "a chess-play item can only be in the review track or a pack's own track, not {track}"
+            ));
+        }
         if common.minutes == Some(0) {
             return Err("minutes should be at least 1".to_owned());
         }
@@ -472,7 +490,7 @@ impl Item {
             (None, None) => None,
             (Some(_), _) | (None, Some(_)) if !common.kind.is_short() => {
                 return Err(
-                    "only short items (cards, mental maths, probability and code to read) can name a `lesson` or `segment`"
+                    "only short items (cards, mental maths, probability, code to read and chess) can name a `lesson` or `segment`"
                         .to_owned(),
                 );
             }
@@ -538,9 +556,21 @@ impl Item {
                 Kind::Card => {
                     let fields: CardFields =
                         kind_fields.try_into().map_err(|err| err.to_string())?;
+                    let answer = section("Answer").expect("required");
+                    let explanation = section("Explanation");
+                    for (where_in, text) in [
+                        ("the prompt", Some(prompt.as_str())),
+                        ("`## Answer`", Some(answer.as_str())),
+                        ("`## Explanation`", explanation.as_deref()),
+                    ] {
+                        if let Some(text) = text {
+                            validate_chess_blocks(text)
+                                .map_err(|err| format!("in {where_in}: {err}"))?;
+                        }
+                    }
                     Content::Card {
-                        answer: section("Answer").expect("required"),
-                        explanation: section("Explanation"),
+                        answer,
+                        explanation,
                         follow_ups: fields
                             .follow_ups
                             .map_or(Ok(FollowUps::DEFAULT), FollowUps::new)?,
@@ -622,6 +652,40 @@ impl Item {
                         notes: section("Notes"),
                         brief: section("Brief"),
                     }
+                }
+                Kind::Chess => {
+                    let fields: ChessFields =
+                        kind_fields.try_into().map_err(|err| err.to_string())?;
+                    let explanation = section("Explanation").expect("required");
+                    let hint = section("Hint");
+                    for (where_in, text) in [
+                        ("the prompt", Some(prompt.as_str())),
+                        ("`## Explanation`", Some(explanation.as_str())),
+                        ("`## Hint`", hint.as_deref()),
+                    ] {
+                        if let Some(text) = text {
+                            validate_chess_blocks(text)
+                                .map_err(|err| format!("in {where_in}: {err}"))?;
+                        }
+                    }
+                    Content::Chess(Chess::new(fields, explanation, hint, &read)?)
+                }
+                Kind::ChessPlay => {
+                    let fields: ChessPlayFields =
+                        kind_fields.try_into().map_err(|err| err.to_string())?;
+                    let explanation = section("Explanation").expect("required");
+                    let hint = section("Hint");
+                    for (where_in, text) in [
+                        ("the prompt", Some(prompt.as_str())),
+                        ("`## Explanation`", Some(explanation.as_str())),
+                        ("`## Hint`", hint.as_deref()),
+                    ] {
+                        if let Some(text) = text {
+                            validate_chess_blocks(text)
+                                .map_err(|err| format!("in {where_in}: {err}"))?;
+                        }
+                    }
+                    Content::ChessPlay(ChessPlay::new(fields, explanation, hint)?)
                 }
                 Kind::Lesson | Kind::Lab => unreachable!("handled above"),
             };
@@ -836,6 +900,8 @@ pub(crate) fn kind_name(kind: Kind) -> &'static str {
         Kind::Codebase => "codebase",
         Kind::Lesson => "lesson",
         Kind::Lab => "lab",
+        Kind::Chess => "chess",
+        Kind::ChessPlay => "chess-play",
     }
 }
 
@@ -1900,13 +1966,14 @@ Because the tree is complete with no gaps.
         assert_eq!(parsed.segments[0].images.len(), 1);
         assert_eq!(parsed.segments[0].images[0].file, "diagram.svg");
         assert_eq!(parsed.segments[1].title, "Sifting");
-        assert_eq!(parsed.segments[1].check.as_ref().unwrap().answer, 1);
+        assert!(matches!(
+            parsed.segments[1].check.as_ref().unwrap().kind,
+            crate::CheckKind::Choice { answer: 1, .. }
+        ));
         assert_eq!(parsed.segments[1].images[0].file, "photo.png");
-        assert_eq!(parsed.explain, "Why does an array work?");
-        assert_eq!(
-            parsed.explain_answer,
-            "Because the tree is complete with no gaps."
-        );
+        let explain = parsed.explain.as_ref().unwrap();
+        assert_eq!(explain.prompt, "Why does an array work?");
+        assert_eq!(explain.answer, "Because the tree is complete with no gaps.");
 
         // Lessons default to the pack's track if it has one, unless they name their own.
         let pack_track_manifest = Manifest::parse(
@@ -2380,6 +2447,216 @@ Because the tree is complete with no gaps.
             ),
         ];
         for (source, expected) in &cases {
+            let err = parse(source).unwrap_err();
+            assert!(
+                err.contains(expected),
+                "expected {expected:?} in error {err:?} for:\n{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn reads_chess_items_and_chess_play_and_move_check_lessons() {
+        // Line item with setup, accept, hint, and chess block in explanation.
+        let line = parse(
+            r#"+++
+kind = "chess"
+skills = ["arithmetic"]
+fen = "6k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1"
+setup = "Kf8"
+moves = ["Re8+"]
+goal = "idea"
+accept = [["Ra1"]]
++++
+Find the check.
+
+## Explanation
+
+White activates the rook.
+
+```chess
+fen = "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1"
+moves = ["Re8#"]
+view = "white"
+arrows = ["e1e8"]
+squares = ["e8"]
+```
+
+## Hint
+
+Look at the back rank.
+"#,
+        )
+        .unwrap();
+        assert_eq!(line.kind, Kind::Chess);
+        assert_eq!(line.track, TrackId::Review);
+        assert_eq!(line.minutes, 1);
+        assert!(line.kind.is_short());
+        let Content::Chess(chess) = &line.content else {
+            panic!("not chess");
+        };
+        let crate::ChessShape::Line(l) = &chess.shape else {
+            panic!("not line");
+        };
+        assert_eq!(l.side, workshop_chess::Color::White);
+        assert_eq!(l.setup.as_deref(), Some("Kf8"));
+        assert_eq!(l.setup_uci.as_deref(), Some("g8f8"));
+        assert_eq!(l.moves_uci, ["e1e8"]);
+        assert_eq!(l.accept_uci, vec![vec!["e1a1".to_owned()]]);
+        assert_eq!(chess.hint.as_deref(), Some("Look at the back rank."));
+
+        // Choice item.
+        let choice = parse(
+            r#"+++
+kind = "chess"
+skills = ["arithmetic"]
+fen = "6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1"
+choices = ["Re8#", "Kf1", "Ra1"]
+answer = 1
++++
+Which move wins on the spot?
+
+## Explanation
+
+Re8# is back-rank mate.
+"#,
+        )
+        .unwrap();
+        let Content::Chess(chess) = &choice.content else {
+            panic!("not chess");
+        };
+        assert!(matches!(
+            chess.shape,
+            crate::ChessShape::Choice(crate::ChessChoice { answer: 0, .. })
+        ));
+
+        // Pool item.
+        let csv = "\
+id,fen,moves,rating
+p1,6k1/5ppp/8/8/8/8/8/4R1K1 b - - 0 1,g8h8 e1e8,900
+p2,6k1/5ppp/8/8/8/8/8/3R2K1 b - - 0 1,g8h8 d1d8,950
+p3,6k1/5ppp/8/8/8/8/8/2R3K1 b - - 0 1,g8h8 c1c8,1000
+p4,6k1/5ppp/8/8/8/8/8/1R4K1 b - - 0 1,g8h8 b1b8,1050
+p5,6k1/5ppp/8/8/8/8/8/R5K1 b - - 0 1,g8h8 a1a8,1100
+";
+        let pool = Item::parse(
+            "items/pool/item.md",
+            "pool",
+            "+++\nkind = \"chess\"\nskills = [\"arithmetic\"]\npool = \"positions.csv\"\n+++\nDeliver back-rank mate.\n\n## Explanation\n\nWatch the back rank.\n",
+            &manifest(),
+            |f| {
+                assert_eq!(f, "positions.csv");
+                Ok(csv.to_owned())
+            },
+        )
+        .unwrap();
+        let Content::Chess(chess) = &pool.content else {
+            panic!("not chess");
+        };
+        let crate::ChessShape::Pool(p) = &chess.shape else {
+            panic!("not pool");
+        };
+        assert_eq!(p.positions.len(), 5);
+
+        // Chess-play item.
+        let play = parse(
+            r#"+++
+kind = "chess-play"
+skills = ["arithmetic"]
+fen = "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1"
+side = "white"
+aim = "win"
+strength = 1400
+moves = 20
++++
+Convert the extra rook.
+
+## Explanation
+
+Trade down and push.
+"#,
+        )
+        .unwrap();
+        assert_eq!(play.kind, Kind::ChessPlay);
+        assert_eq!(play.minutes, 5);
+        assert!(!play.kind.is_short());
+        assert_eq!(play.track, TrackId::Review);
+        let Content::ChessPlay(cp) = &play.content else {
+            panic!("not chess-play");
+        };
+        assert_eq!(cp.strength, workshop_chess::Strength::Elo(1400));
+
+        // Lesson with a move check and optional Explain / Explain answer omitted together.
+        let lesson = parse(
+            r#"+++
+kind = "lesson"
+skills = ["arithmetic"]
+
+[[sources]]
+title = "Chess basics"
+url = "https://example.com/chess"
+
+[[checks]]
+segment = 1
+prompt = "Deliver mate."
+fen = "6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1"
+play = ["Re8#"]
+goal = "best"
+explanation = "The rook delivers back-rank mate."
++++
+Back-rank mates.
+
+## The trapped king
+
+```chess
+fen = "6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1"
+moves = ["Re8#"]
+```
+
+Black's own pawns block the king.
+"#,
+        )
+        .unwrap();
+        let Content::Lesson(l) = &lesson.content else {
+            panic!("not lesson");
+        };
+        assert!(l.explain.is_none());
+        assert!(matches!(
+            l.segments[0].check.as_ref().unwrap().kind,
+            crate::CheckKind::Move { .. }
+        ));
+
+        // Invalid cases fail loudly.
+        for (source, expected) in [
+            (
+                "+++\nkind = \"chess\"\nskills = [\"arithmetic\"]\nfen = \"6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1\"\nmoves = [\"Re8#\", \"Kh8\"]\ngoal = \"best\"\n+++\nP\n## Explanation\nE\n",
+                "odd number",
+            ),
+            (
+                "+++\nkind = \"chess\"\nskills = [\"arithmetic\"]\nfen = \"6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1\"\nmoves = [\"Re8#\"]\ngoal = \"best\"\ngambit = true\n+++\nP\n## Explanation\nE\n",
+                "gambit = true",
+            ),
+            (
+                "+++\nkind = \"chess-play\"\nskills = [\"arithmetic\"]\ntrack = \"coding\"\nfen = \"6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1\"\nside = \"white\"\naim = \"win\"\nstrength = \"full\"\nmoves = 10\n+++\nP\n## Explanation\nE\n",
+                "review track or a pack's own track",
+            ),
+            (
+                "+++\nkind = \"chess-play\"\nskills = [\"arithmetic\"]\nfen = \"6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1\"\nside = \"white\"\naim = \"win\"\nstrength = 400\nmoves = 10\n+++\nP\n## Explanation\nE\n",
+                "600 to 3190",
+            ),
+            (
+                "+++\nkind = \"card\"\nskills = [\"arithmetic\"]\n+++\n```chess\nmoves = [\"Ke2\"]\n```\n## Answer\nA\n",
+                "in ```chess block",
+            ),
+            (
+                "+++\nkind = \"lesson\"\nskills = [\"arithmetic\"]\n[[sources]]\ntitle = \"S\"\nurl = \"https://example.com\"\n[[checks]]\nsegment = 1\nprompt = \"Play.\"\nfen = \"6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1\"\nplay = [\"Re8#\"]\ngoal = \"sound\"\nexplanation = \"E.\"\n+++\nP\n## Seg\nText.\n",
+                "unknown variant `sound`",
+            ),
+            (
+                "+++\nkind = \"lesson\"\nskills = [\"arithmetic\"]\n[[sources]]\ntitle = \"S\"\nurl = \"https://example.com\"\n[[checks]]\nsegment = 1\nprompt = \"Play.\"\nfen = \"6k1/5ppp/8/8/8/8/8/4R1K1 w - - 0 1\"\nplay = [\"Re8#\"]\ngoal = \"best\"\nexplanation = \"E.\"\n+++\nP\n## Seg\nText.\n## Explain\nOnly one.\n",
+                "also needs `## Explain answer`",
+            ),
+        ] {
             let err = parse(source).unwrap_err();
             assert!(
                 err.contains(expected),

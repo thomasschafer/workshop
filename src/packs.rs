@@ -1,11 +1,14 @@
 //! The packs Workshop learns from, as the config lists them, and `workshop pack check`.
 
+use std::collections::{BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use anyhow::{Result, bail};
-use workshop_pack::{Pack, Verdict};
+use anyhow::{Context, Result, bail};
+use workshop_chess::{Engine, Evaluations, Position};
+use workshop_pack::{EVALUATIONS_FILE, Pack, Verdict};
 
-use crate::config::LearningConfig;
+use crate::config::{ChessConfig, LearningConfig};
 
 /// The packs to learn from: those in the config, then the sample pack if there are none or the
 /// config asks for it too. A pack whose items have problems still loads, without them; one
@@ -119,6 +122,174 @@ pub async fn check(
     Ok(passed)
 }
 
+/// Evaluates every missing chess position in `dir` (or the configured packs) at `depth` using
+/// up to `jobs` engine processes, keeping valid existing evaluations and dropping unused ones.
+/// Saves `chess-evaluations.json` atomically after each position so work is preserved if stopped.
+pub async fn analyse(
+    dir: Option<&Path>,
+    config: &LearningConfig,
+    chess: &ChessConfig,
+    depth: u8,
+    jobs: Option<usize>,
+) -> Result<()> {
+    let dirs: Vec<PathBuf> = match dir {
+        Some(dir) => vec![dir.to_path_buf()],
+        None if !config.packs.is_empty() => config.packs.clone(),
+        None => {
+            bail!(
+                "no pack directories are configured under [learning]; pass a path, such as `workshop pack analyse packs/sample`"
+            );
+        }
+    };
+    for pack_dir in dirs {
+        analyse_pack(&pack_dir, chess, depth, jobs).await?;
+    }
+    Ok(())
+}
+
+async fn analyse_pack(
+    dir: &Path,
+    chess: &ChessConfig,
+    depth: u8,
+    jobs: Option<usize>,
+) -> Result<()> {
+    let pack = Pack::load(dir)?;
+    let item_problems: Vec<_> = pack
+        .problems
+        .iter()
+        .filter(|p| p.path != EVALUATIONS_FILE)
+        .collect();
+    if !item_problems.is_empty() {
+        let list = item_problems
+            .iter()
+            .map(|p| format!("  {p}"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        bail!(
+            "fix the pack's unreadable items before analysing {}:\n{list}",
+            dir.display()
+        );
+    }
+
+    let eval_path = dir.join(EVALUATIONS_FILE);
+    let existing = match std::fs::read_to_string(&eval_path) {
+        Ok(text) => Some(
+            Evaluations::from_json_str(&text)
+                .with_context(|| format!("reading {}", eval_path.display()))?,
+        ),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+        Err(err) => return Err(err).with_context(|| format!("reading {}", eval_path.display())),
+    };
+
+    let required = pack.required_chess_positions();
+    let mut kept = match &existing {
+        Some(prev) => Evaluations::new(prev.engine.clone(), depth),
+        None => Evaluations::new(String::new(), depth),
+    };
+    let mut dropped = 0usize;
+    if let Some(prev) = &existing {
+        for (key, eval) in &prev.positions {
+            let Some(pos) = required.get(key) else {
+                dropped += 1;
+                continue;
+            };
+            if prev.depth != depth {
+                continue;
+            }
+            let legal: BTreeSet<String> = pos.legal_moves().into_iter().map(|m| m.uci()).collect();
+            let stored: BTreeSet<String> = eval.keys().cloned().collect();
+            if legal == stored {
+                kept.positions.insert(key.clone(), eval.clone());
+            }
+        }
+    }
+
+    let missing: Vec<(String, Position)> = required
+        .iter()
+        .filter(|(key, _)| !kept.positions.contains_key(key.as_str()))
+        .map(|(key, pos)| (key.clone(), pos.clone()))
+        .collect();
+
+    println!(
+        "{} ({}): {} positions ({} kept, {} to analyse, {} dropped)",
+        pack.manifest.name,
+        dir.display(),
+        required.len(),
+        kept.positions.len(),
+        missing.len(),
+        dropped
+    );
+
+    if missing.is_empty() {
+        if existing.is_some() && dropped > 0 {
+            let json = kept.to_json_string()?;
+            workshop_common::files::write_atomic(&eval_path, json.as_bytes())?;
+            println!("Updated {}.", eval_path.display());
+        } else if required.is_empty() {
+            println!("No chess positions to analyse.");
+        } else {
+            println!("{} is already up to date.", eval_path.display());
+        }
+        return Ok(());
+    }
+
+    let worker_count = jobs
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, |n| n.get().min(4)))
+        .min(missing.len())
+        .max(1);
+
+    let mut engines = Vec::with_capacity(worker_count);
+    for _ in 0..worker_count {
+        engines.push(Engine::spawn(chess.engine.as_deref()).await?);
+    }
+    kept.engine = engines[0].name().to_owned();
+    kept.depth = depth;
+
+    let total = missing.len();
+    let queue = Arc::new(Mutex::new(VecDeque::from(missing)));
+    let state = Arc::new(Mutex::new((kept, 0usize)));
+    let eval_path = Arc::new(eval_path);
+
+    let mut handles = Vec::with_capacity(worker_count);
+    for mut engine in engines {
+        let queue = Arc::clone(&queue);
+        let state = Arc::clone(&state);
+        let eval_path = Arc::clone(&eval_path);
+        handles.push(tokio::spawn(async move {
+            loop {
+                let next = {
+                    let mut q = queue.lock().expect("queue lock");
+                    q.pop_front()
+                };
+                let Some((key, pos)) = next else {
+                    break;
+                };
+                let pos_eval = engine.analyse(&pos, depth).await?;
+                let (done, json) = {
+                    let mut guard = state.lock().expect("state lock");
+                    guard.0.positions.insert(key.clone(), pos_eval);
+                    guard.1 += 1;
+                    let json = guard.0.to_json_string()?;
+                    (guard.1, json)
+                };
+                workshop_common::files::write_atomic(&eval_path, json.as_bytes())?;
+                println!("[{done}/{total}] {key}");
+            }
+            engine.quit().await;
+            anyhow::Ok(())
+        }));
+    }
+
+    for handle in handles {
+        handle.await??;
+    }
+
+    let final_json = state.lock().expect("state lock").0.to_json_string()?;
+    workshop_common::files::write_atomic(&eval_path, final_json.as_bytes())?;
+    println!("Wrote {}.", eval_path.display());
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -221,5 +392,81 @@ mod tests {
         let none = config(Vec::new());
         let checked = check(Some(dir.path()), &none, runtime(dir.path()));
         assert!(!checked.await.unwrap());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn analyses_chess_positions_keeps_existing_and_drops_unused() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let pack_dir = dir.path().join("chess-pack");
+        std::fs::create_dir_all(pack_dir.join("items")).unwrap();
+        std::fs::write(
+            pack_dir.join("pack.toml"),
+            "id = \"chess-pack\"\nname = \"Chess Pack\"\n[[skills]]\nid = \"tactics\"\nname = \"Tactics\"\n",
+        )
+        .unwrap();
+        // Position with 4 legal moves: a1b1, a1b2, a2a3, a2a4.
+        std::fs::write(
+            pack_dir.join("items/push.md"),
+            "+++\nkind = \"chess\"\nskills = [\"tactics\"]\nfen = \"7k/8/8/8/8/8/P7/K7 w - - 0 1\"\nmoves = [\"a4\"]\ngoal = \"best\"\n+++\nPush the pawn.\n\n## Explanation\n\na4 is best.\n",
+        )
+        .unwrap();
+        // Seed an existing evaluations file with one unused position.
+        let mut stale = Evaluations::new("OldFish", 4);
+        stale
+            .positions
+            .insert("4k3/8/8/8/8/8/8/4K3 w - -".to_owned(), Default::default());
+        std::fs::write(
+            pack_dir.join(EVALUATIONS_FILE),
+            stale.to_json_string().unwrap(),
+        )
+        .unwrap();
+
+        let fake = dir.path().join("fake-uci.sh");
+        std::fs::write(
+            &fake,
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    uci) echo "id name FakeFish"; echo "uciok" ;;
+    isready) echo "readyok" ;;
+    go*)
+      echo "info depth 4 multipv 1 score cp 200 pv a2a4 h8g8"
+      echo "info depth 4 multipv 2 score cp 100 pv a2a3 h8g8"
+      echo "info depth 4 multipv 3 score cp 0 pv a1b1 h8g8"
+      echo "info depth 4 multipv 4 score cp -100 pv a1b2 h8g8"
+      echo "bestmove a2a4"
+      ;;
+    quit) exit 0 ;;
+  esac
+done
+"#,
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&fake).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&fake, perms).unwrap();
+
+        let chess_cfg = ChessConfig { engine: Some(fake) };
+        analyse(Some(&pack_dir), &config(Vec::new()), &chess_cfg, 4, Some(1))
+            .await
+            .unwrap();
+
+        let evals = Evaluations::from_json_str(
+            &std::fs::read_to_string(pack_dir.join(EVALUATIONS_FILE)).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(evals.engine, "FakeFish");
+        assert_eq!(evals.depth, 4);
+        assert_eq!(evals.positions.len(), 1);
+        assert!(evals.positions.contains_key("7k/8/8/8/8/8/P7/K7 w - -"));
+
+        assert!(
+            check(Some(&pack_dir), &config(Vec::new()), runtime(dir.path()))
+                .await
+                .unwrap()
+        );
     }
 }

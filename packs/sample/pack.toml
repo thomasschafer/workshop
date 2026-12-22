@@ -2,7 +2,7 @@
 # docs/packs.md for the format.
 id = "sample"
 name = "Sample pack"
-description = "A few of each kind of item: review cards, mental maths, probability, coding problems, code to read, work in a codebase, a lesson and a lab."
+description = "A few of each kind of item: review cards, mental maths, probability, coding problems, code to read, work in a codebase, chess, lessons and a lab."
 
 [[skills]]
 id = "algorithms.complexity"
@@ -132,12 +132,29 @@ name = "Types and classes in Haskell"
 id = "haskell.laziness"
 name = "Laziness in Haskell"
 
-# A track of the pack's own, beside the built-in ones.
+[[skills]]
+id = "chess.tactics"
+name = "Chess tactics"
+topics = [
+  { id = "back-rank", name = "Back-rank mates" },
+]
+
+[[skills]]
+id = "chess.endgames"
+name = "Chess endgames"
+
+# Tracks of the pack's own, beside the built-in ones.
 [[tracks]]
 id = "estimation"
 name = "Estimation"
 summary = "Quick numbers for back-of-the-envelope sums"
 icon = "approximately"
+
+[[tracks]]
+id = "chess"
+name = "Chess"
+summary = "Tactics, endgames and short positions to play out"
+icon = "puzzle"
 
 [[goals]]
 id = "quick-arithmetic"

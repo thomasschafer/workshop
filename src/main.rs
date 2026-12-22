@@ -132,6 +132,18 @@ enum PackCommand {
         /// The pack's directory. By default, the packs in your config, or the sample pack.
         dir: Option<std::path::PathBuf>,
     },
+    /// Analyse every chess position where the learner moves in a pack and write
+    /// `chess-evaluations.json`, keeping existing evaluations and dropping unused ones.
+    Analyse {
+        /// The pack's directory. By default, the packs in your config.
+        dir: Option<std::path::PathBuf>,
+        /// Search depth for the engine.
+        #[arg(long, default_value_t = workshop_chess::DEFAULT_DEPTH, value_parser = clap::value_parser!(u8).range(1..=64))]
+        depth: u8,
+        /// How many engine processes to run in parallel.
+        #[arg(long, value_parser = clap::value_parser!(u16).range(1..=64))]
+        jobs: Option<u16>,
+    },
     /// Add a question to a pack as a draft, such as one found elsewhere, for the author to make
     /// into an item with a check. Commits it if the pack is a git repo.
     Import {
@@ -252,6 +264,18 @@ async fn main() -> Result<()> {
                 std::process::exit(1);
             }
             Ok(())
+        }
+        Command::Pack {
+            command: PackCommand::Analyse { dir, depth, jobs },
+        } => {
+            packs::analyse(
+                dir.as_deref(),
+                &config.learning,
+                &config.chess,
+                depth,
+                jobs.map(usize::from),
+            )
+            .await
         }
         Command::Pack {
             command:
@@ -573,6 +597,32 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn parses_pack_analyse_args() {
+        let parsed = Cli::try_parse_from([
+            "workshop",
+            "pack",
+            "analyse",
+            "packs/sample",
+            "--depth",
+            "18",
+            "--jobs",
+            "2",
+        ])
+        .unwrap();
+        let Some(Command::Pack {
+            command: PackCommand::Analyse { dir, depth, jobs },
+        }) = parsed.command
+        else {
+            panic!("not analyse");
+        };
+        assert_eq!(dir, Some(std::path::PathBuf::from("packs/sample")));
+        assert_eq!(depth, 18);
+        assert_eq!(jobs, Some(2));
+        assert!(Cli::try_parse_from(["workshop", "pack", "analyse", "--depth", "0"]).is_err());
+        assert!(Cli::try_parse_from(["workshop", "pack", "analyse", "--jobs", "0"]).is_err());
     }
 
     #[test]

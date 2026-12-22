@@ -3,7 +3,13 @@
 // lesson's own in lessonState.
 
 import type { Marked } from "../grading/types";
-import type { DeckLesson } from "./types";
+import type { DeckLesson, DeckLessonCheck } from "./types";
+
+export function isChoiceCheck(
+  check: DeckLessonCheck | null | undefined,
+): check is Extract<DeckLessonCheck, { choices: string[] }> {
+  return check != null && "choices" in check;
+}
 
 /**
  * The lowest grader score that passes the explain step. It's the score at which the grader's
@@ -29,13 +35,13 @@ export interface KnowCheck {
   marked: Marked | null;
 }
 
-/** The indices of the lesson's segments that have a check, in order. */
+/** The indices of the lesson's segments that have a choice check, in order. */
 export function checkedSegments(lesson: DeckLesson): number[] {
-  return lesson.segments.flatMap((segment, index) => (segment.check ? [index] : []));
+  return lesson.segments.flatMap((segment, index) => (isChoiceCheck(segment.check) ? [index] : []));
 }
 
 export function offersKnowCheck(lesson: DeckLesson): boolean {
-  return checkedSegments(lesson).length >= KNOW_CHECK_MIN_CHECKS;
+  return lesson.explain !== null && checkedSegments(lesson).length >= KNOW_CHECK_MIN_CHECKS;
 }
 
 export function startKnowCheck(lesson: DeckLesson): KnowCheck {
@@ -48,8 +54,10 @@ export function startKnowCheck(lesson: DeckLesson): KnowCheck {
 /** The segments whose checks were answered wrong, in order. */
 export function missedSegments(lesson: DeckLesson, check: KnowCheck): number[] {
   return checkedSegments(lesson).filter((segment) => {
+    const segCheck = lesson.segments[segment]?.check;
+    if (!isChoiceCheck(segCheck)) return false;
     const answer = check.answers[segment];
-    return answer !== undefined && answer !== lesson.segments[segment]?.check?.answer;
+    return answer !== undefined && answer !== segCheck.answer;
   });
 }
 
@@ -60,9 +68,10 @@ export function knowCheckPassed(
   marked: Marked | null,
 ): boolean {
   const segments = checkedSegments(lesson);
-  const allRight = segments.every(
-    (segment) => answers[segment] === lesson.segments[segment]?.check?.answer,
-  );
+  const allRight = segments.every((segment) => {
+    const segCheck = lesson.segments[segment]?.check;
+    return isChoiceCheck(segCheck) && answers[segment] === segCheck.answer;
+  });
   return (
     segments.length >= KNOW_CHECK_MIN_CHECKS &&
     allRight &&
@@ -117,7 +126,8 @@ export function clampKnowCheck(lesson: DeckLesson, saved: KnowCheck | null): Kno
   const answers: Record<number, number> = {};
   for (const segment of segments) {
     const answer = saved.answers?.[segment];
-    const choices = lesson.segments[segment]?.check?.choices.length ?? 0;
+    const segCheck = lesson.segments[segment]?.check;
+    const choices = isChoiceCheck(segCheck) ? segCheck.choices.length : 0;
     if (typeof answer === "number" && answer >= 0 && answer < choices) answers[segment] = answer;
   }
   let stage = saved.stage;

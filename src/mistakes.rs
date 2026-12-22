@@ -75,6 +75,29 @@ pub fn from_attempt(item: &Item, attempt: &Attempt) -> Option<NewMistake> {
             "Missed what's wrong with the change".to_owned(),
             Some("missed-defect"),
         ),
+        Content::Chess(chess) => match (&chess.shape, response) {
+            (_, None) => ("Missed the chess move".to_owned(), Some("concept-gap")),
+            (workshop_pack::ChessShape::Choice(choice), Some(given)) => {
+                let chosen = given
+                    .parse::<usize>()
+                    .ok()
+                    .and_then(|n| n.checked_sub(1))
+                    .and_then(|n| choice.choices.get(n))
+                    .map_or(given, String::as_str);
+                (
+                    format!("Chose {chosen:?}; it's {:?}", choice.choices[choice.answer]),
+                    Some("concept-gap"),
+                )
+            }
+            (
+                workshop_pack::ChessShape::Line(_) | workshop_pack::ChessShape::Pool(_),
+                Some(given),
+            ) => (format!("Played {given:?}"), Some("wrong-approach")),
+        },
+        Content::ChessPlay(_) => (
+            "Fell short of the position's aim".to_owned(),
+            Some("wrong-approach"),
+        ),
         Content::Lesson(_) => return None,
     };
     Some(NewMistake {

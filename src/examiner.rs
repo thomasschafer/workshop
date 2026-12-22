@@ -51,7 +51,14 @@ fn reference(item: &Item) -> Result<String> {
             }
             out.trim_end().to_owned()
         }
-        _ => bail!("{} can't be a timed round", item.label()),
+        Content::Card { .. }
+        | Content::MentalMaths(_)
+        | Content::Reading(_)
+        | Content::Review(_)
+        | Content::Lesson(_)
+        | Content::Lab(_)
+        | Content::Chess(_)
+        | Content::ChessPlay(_) => bail!("{} can't be a timed round", item.label()),
     })
 }
 
@@ -69,7 +76,16 @@ pub fn prompt(item: &Item, round: &Round) -> Result<String> {
     // A round is of the whole problem, every part of one in parts.
     let problem = match &item.content {
         Content::Coding(coding) => coding.statement(coding.last()),
-        _ => item.prompt.clone(),
+        Content::Card { .. }
+        | Content::MentalMaths(_)
+        | Content::Probability(_)
+        | Content::Reading(_)
+        | Content::Review(_)
+        | Content::Design { .. }
+        | Content::Lesson(_)
+        | Content::Lab(_)
+        | Content::Chess(_)
+        | Content::ChessPlay(_) => item.prompt.clone(),
     };
     let mut out = format!(
         "<problem>\n{}\n</problem>\n\n<reference>\n{}\n</reference>\n\n",

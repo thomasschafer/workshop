@@ -652,6 +652,14 @@ export function ItemView({
           }
           onRevisit={canRevisit ? () => revisit(false) : undefined}
         />
+      ) : item.kind === "chess" ? (
+        <section class="learn-card">
+          <Markdown text={item.prompt} class="learn-prompt" />
+          <p class="muted">Chess board practice is not yet available in the app.</p>
+          <button type="button" class="pill primary wide" onClick={() => onDone(null)}>
+            Skip
+          </button>
+        </section>
       ) : (
         <TypedAnswer
           prompt={{

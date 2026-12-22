@@ -319,14 +319,19 @@ fn own_rubric(
             ));
             Ok((points, Some(reference)))
         }
-        (Work::Lesson, Content::Lesson(lesson)) => Ok((
-            vec![
-                "Explains the answer accurately, in any words".to_owned(),
-                "Covers the key points in the explain answer".to_owned(),
-                "Says nothing that contradicts the lesson".to_owned(),
-            ],
-            Some(lesson.explain_answer.clone()),
-        )),
+        (Work::Lesson, Content::Lesson(lesson)) => {
+            let explain = lesson.explain.as_ref().ok_or_else(|| {
+                anyhow::anyhow!("{} has no explain question to mark", item.label())
+            })?;
+            Ok((
+                vec![
+                    "Explains the answer accurately, in any words".to_owned(),
+                    "Covers the key points in the explain answer".to_owned(),
+                    "Says nothing that contradicts the lesson".to_owned(),
+                ],
+                Some(explain.answer.clone()),
+            ))
+        }
         _ => bail!("{} can't be marked as that kind of work", item.label()),
     }
 }
@@ -348,7 +353,12 @@ pub fn mark_prompt(
             coding.statement(through)
         }
         (_, Some(_)) => bail!("only a coding problem comes in parts"),
-        (Content::Lesson(lesson), None) => lesson.explain.clone(),
+        (Content::Lesson(lesson), None) => lesson
+            .explain
+            .as_ref()
+            .ok_or_else(|| anyhow::anyhow!("{} has no explain question to mark", item.label()))?
+            .prompt
+            .clone(),
         (_, None) => item.prompt.clone(),
     };
     let mut out = format!("<question>\n{}\n</question>\n\n", question.trim());

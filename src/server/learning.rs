@@ -80,13 +80,15 @@ mod tests {
         let response = send(&router, request).await;
         assert_eq!(response.status(), StatusCode::OK);
         let deck = json(response).await;
-        assert_eq!(deck["items"].as_array().unwrap().len(), 51);
-        assert_eq!(deck["lessons"].as_array().unwrap().len(), 1);
-        assert_eq!(deck["lessons"][0]["key"], "sample/binary-heaps");
-        assert_eq!(
-            deck["lessons"][0]["images"]["heap-array.svg"]["kind"],
-            "svg"
-        );
+        assert_eq!(deck["items"].as_array().unwrap().len(), 54);
+        let lessons = deck["lessons"].as_array().unwrap();
+        assert_eq!(lessons.len(), 2);
+        let heaps = lessons
+            .iter()
+            .find(|l| l["key"] == "sample/binary-heaps")
+            .unwrap();
+        assert_eq!(heaps["images"]["heap-array.svg"]["kind"], "svg");
+        assert!(lessons.iter().any(|l| l["key"] == "sample/back-rank-mates"));
         assert_eq!(deck["limits"]["daily_reviews"], 40);
         assert_eq!(deck["limits"]["daily_new"], 10);
         assert_eq!(deck["limits"]["daily_lessons"], 1);

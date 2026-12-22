@@ -96,7 +96,7 @@ prompt = "prompts/examiner-steady.md"
 
 A track's `icon` is shown beside its name. It's one of the icons the built-in tracks use, `star`, `code`, `dice`, `network`, `timer`, `sigma` and `history`, or one of `layers`, `approximately`, `book`, `chart`, `flask`, `languages`, `lightbulb`, `puzzle`, `radical` and `shapes`. Without one, a pack's track has `layers`.
 
-A pack's track can hold cards, mental maths, probability questions, code to read, coding problems, lessons and labs. Its short items are practised one after another, as in the built-in tracks, and once there's nothing left to practise for now its lessons, labs and coding problems are listed, the problems worked through in steps and reviewed with twists as the Coding track's are. Design prompts are only worked through in the System design track, so they can't be in a pack's own.
+A pack's track can hold cards, mental maths, probability questions, code to read, coding problems, chess items, chess-play positions, lessons and labs. Its short items are practised one after another, as in the built-in tracks, and once there's nothing left to practise for now its lessons, labs, chess-play positions and coding problems are listed, the problems worked through in steps and reviewed with twists as the Coding track's are. Design prompts are only worked through in the System design track, so they can't be in a pack's own.
 
 `continue = false` keeps a track to itself, for something to practise only when you choose to, such as a language you're picking up on the side. Its items are only offered when you open the track: Continue never picks them, even when you've got a while, and they aren't made into timed rounds. It has daily limits of its own, the same size as `daily_reviews`, `daily_new` and `daily_lessons` under `[learning]`, so practising it doesn't use up the rest's, and the rest doesn't use up its. Its time doesn't count towards the week's target either. Its items are scheduled, and their mistakes and progress towards goals recorded, as any others are. Without it, a track is in Continue, as the built-in ones are.
 
@@ -139,15 +139,15 @@ Every item can have:
 
 | Field | |
 | --- | --- |
-| `kind` | `card`, `mental-maths`, `probability`, `coding`, `codebase`, `reading`, `design`, `lesson` or `lab`. Required. |
+| `kind` | `card`, `mental-maths`, `probability`, `coding`, `codebase`, `reading`, `design`, `lesson`, `lab`, `chess` or `chess-play`. Required. |
 | `skills` | The skills it practises, from `pack.toml`. Required. |
 | `id` | Lowercase letters and digits, in words joined by hyphens. Defaults to the file's name, or the directory's for an `item.md`. Your history is kept by id, so changing it starts the item afresh. |
 | `title` | What it's called in lists, if not the start of its prompt. |
-| `track` | A built-in track (`review`, `mental-maths`, `probability`, `coding`, `system-design`) or one of the pack's. Defaults to the pack's `track`, if it has one, and otherwise by kind: work in a codebase is in the Coding track, and lessons and labs are in the Review track. |
+| `track` | A built-in track (`review`, `mental-maths`, `probability`, `coding`, `system-design`) or one of the pack's. Defaults to the pack's `track`, if it has one, and otherwise by kind: work in a codebase is in the Coding track, and lessons, labs, chess items and chess-play positions are in the Review track. |
 | `source` | Where it came from, in your own words, such as for questions imported from elsewhere. Workshop shows it but doesn't interpret it. |
-| `minutes` | Roughly how long it takes. Defaults by kind (4 for a lesson, 40 for a lab). A timed round of it lasts this long, and at least 10 minutes. |
+| `minutes` | Roughly how long it takes. Defaults by kind (1 for chess, 4 for a lesson, 5 for chess-play, 40 for a lab). A timed round of it lasts this long, and at least 10 minutes. |
 | `difficulty` | How hard it is, from 1, a warm-up, through 3, typical of its kind, to 5, among the hardest of its kind. Optional, and most useful for coding problems: the author writes new problems at the difficulty each skill has reached (see [docs/author.md](author.md)), and takes a problem without one as 3. |
-| `lesson` | Optional, for short items (`card`, `mental-maths`, `probability` and `reading`): the id of the lesson in this pack that teaches it. A lab can name one too, as a lesson to do first (see [Labs](#labs)). The item waits to be offered as new until the learner's next day after that lesson is first done, offers "Teach me" before it's answered, and offers "Revisit the lesson" after two consecutive lapses. |
+| `lesson` | Optional, for short items (`card`, `mental-maths`, `probability`, `reading` and `chess`): the id of the lesson in this pack that teaches it. A lab can name one too, as a lesson to do first (see [Labs](#labs)). The item waits to be offered as new until the learner's next day after that lesson is first done, offers "Teach me" before it's answered, and offers "Revisit the lesson" after two consecutive lapses. |
 | `segment` | Optional, with `lesson`: the segment of that lesson that covers the item, counting from 1. When "Teach me" is used after the lesson has been done, or "Revisit the lesson" is chosen after two lapses, Workshop opens just this segment and its check instead of the whole lesson. |
 
 Items that can't be read are left out, and Workshop says which and why. `workshop pack check` finds them too.
@@ -720,13 +720,15 @@ Fields in the front matter:
 
 - `[[sources]]` (required, at least one): where the lesson's facts come from, shown as further reading. Each entry has a `title` and a `url` (`http` or `https`).
 - `[[guesses]]` (optional, zero to three): unscored questions asked before the first segment to focus attention on what follows, with the answers shown at the end. Each has `prompt`, `choices` (two to five) and `answer` (counting from 1).
-- `[[checks]]` (optional, at most one per segment): predict-then-reveal checks shown after a segment. Each names its `segment` (counting from 1), with `prompt`, `choices` (two to five), `answer` (counting from 1) and `explanation`, all required.
+- `[[checks]]` (optional, at most one per segment): predict-then-reveal checks shown after a segment. Each names its `segment` (counting from 1), with `prompt` and `explanation`, and either multiple choices (`choices` of two to five and `answer` counting from 1) or a chess move to play (`fen`, optional `setup` in SAN, `play` listing every accepted SAN move, `goal` as `"best"` or `"idea"`, and optional `gambit = true` with `"idea"`). A lesson with at least one move check can omit `## Explain` and `## Explain answer` together.
 - `requires` (optional): ids of other lessons in the same pack to do first.
 - `topic` (optional): the topic it teaches, as `<skill id>/<topic id>`, which must be one of the topics of one of its skills in `pack.toml`. Its items then count towards covering that topic.
 
+A segment (and any card's, chess item's or lesson's Markdown) can include fenced ```` ```chess ```` diagram blocks whose body is TOML: optional `fen` (defaults to the starting position), `moves` (a list of SAN moves stepped through in order), `view` (`"white"` or `"black"`), `arrows` (pairs of distinct squares such as `["e2e4"]`), `squares` (such as `["d5"]`) and `caption`. Chess blocks don't count towards a segment's word limit.
+
 A segment can include `.svg` or `.png` images from the lesson's own directory with Markdown's `![alt](file)`. Paths must stay inside the lesson's directory (no `..` or leading `/`), and alt text is required. An SVG is shown inline and must work in both light and dark themes, so it must be valid XML without a DTD, use the SVG namespace (`xmlns="http://www.w3.org/2000/svg"`) for every element, have a `viewBox`, and mustn't contain `<script>`, `<foreignObject>`, `<a>`, animation elements (`<animate>`, `<set>`, `<animateMotion>`, `<animateTransform>`), event handler attributes (`on...`), any `href` (in any namespace, such as `xlink:href`) that isn't a local fragment (`#...`), or `@import` or non-fragment `url(...)` in `<style>` elements or `style` attributes. Use `currentColor` for text and strokes rather than fixed colours.
 
-Short items (`card`, `mental-maths`, `probability` and `reading`) can link to the lesson that teaches them with `lesson` (its id in the same pack) and optionally `segment` (counting from 1):
+Short items (`card`, `mental-maths`, `probability`, `reading` and `chess`) can link to the lesson that teaches them with `lesson` (its id in the same pack) and optionally `segment` (counting from 1):
 
 ```toml
 kind = "card"
@@ -805,6 +807,70 @@ A lab is worked through on the server, so it needs it: the setup first, then a s
 A track's labs are listed in a Labs section on its practice screen, as lessons are. Continue only offers a lab when the learner has said they've got a while, as for design sessions, and one under way comes first.
 
 `workshop pack check` can't carry a lab out, so it checks only its form: its sections and sources as above, and that its `lesson` is a lesson in the pack. It says so for each lab, as "checked for form only".
+
+### Chess
+
+A short item (`kind = "chess"`) for tactics, endgames and position drills. In the Review track by default (or the pack's `track`), `minutes` defaults to 1, and it works offline and can link to a `lesson` and `segment`. It takes one of three shapes:
+
+- **A line to play**: `fen` (the position before `setup`), optional `setup` (the opponent's move in SAN, played first so it's seen), `moves` (SAN moves starting and ending on the learner's, alternating with replies, so an odd number of moves), `goal` (`"best"`, `"idea"` or `"sound"`), optional `accept` (extra accepted SAN moves for each of the learner's plies), and optional `gambit = true` (only with `goal = "idea"`, allowing moves rated worse than Good). With `"best"`, any move judged Best counts; with `"idea"`, only the line's move or an accepted one counts, and another sound move asks the learner to try again without counting against them; with `"sound"`, any Best or Good move counts. The learner plays the side to move after `setup`. Sections: `## Explanation` (required) and `## Hint` (optional).
+
+```markdown
++++
+kind = "chess"
+skills = ["chess.tactics"]
+fen = "1q4k1/5ppp/8/3N4/8/8/5PPP/6K1 b - - 0 1"
+setup = "Qc8"
+moves = ["Ne7+", "Kf8", "Nxc8"]
+goal = "best"
++++
+Black's queen just stepped to c8. Find the winning tactic for White.
+
+## Explanation
+
+`Ne7+` forks Black's king and queen, winning the queen after `Kf8 Nxc8`.
+
+## Hint
+
+Look for a square that attacks both the king and the queen.
+```
+
+- **A question about a position**: `fen`, optional `setup` (SAN), `choices` (two to five) and `answer` (counting from 1), with `## Explanation` (required).
+- **A pool of positions sharing one pattern**: `pool = "positions.csv"` in the item's directory (an `item.md` directory), with header `id,fen,moves,rating`, where `moves` are space-separated UCI moves starting with the opponent's setup move and ending on the learner's (the Lichess puzzle format), at least 5 positions, and `## Explanation` about the pattern. Its goal is always `"best"`. Each attempt draws a position and records its 0-based index as the attempt's `seed`.
+
+### Playing against the engine (`chess-play`)
+
+A position to play out against an external UCI engine (`kind = "chess-play"`), listed on its track's screen as labs are. Not short; `minutes` defaults to 5; allowed in the Review track or a pack's own track.
+
+```markdown
++++
+kind = "chess-play"
+skills = ["chess.endgames"]
+fen = "4k3/8/8/8/8/8/8/R3K3 w - - 0 1"
+side = "white"
+aim = "win"
+strength = 1200
+moves = 20
++++
+Deliver checkmate with king and rook against a lone king.
+
+## Explanation
+
+Cut the king off with the rook and drive it to the edge with your king.
+```
+
+Fields: `fen`, `side` (`"white"` or `"black"`), `aim` (`"win"`, `"draw"` or `"sound"`), `strength` (Elo from `600` to `3190`, or `"full"`), and `moves` (for `"sound"`, how many moves to play without a Mistake or worse; for `"win"` and `"draw"`, the most moves allowed). Sections: `## Explanation` (required) and `## Hint` (optional).
+
+### Chess evaluations (`chess-evaluations.json`)
+
+Every position where the learner moves — in `chess` lines, `chess` pools and lesson move checks — has its legal moves pre-evaluated in `chess-evaluations.json` at the pack's root, written by an external UCI engine such as Stockfish:
+
+```sh
+workshop pack analyse ~/my-pack [--depth 16] [--jobs 4]
+```
+
+`workshop pack analyse` evaluates missing positions (at depth 16 by default), keeps valid existing ones, drops unused positions, and saves after each position so it can be stopped and resumed. For each move rated an Inaccuracy or worse, it stores the punishing reply line of at most 4 plies in UCI notation. Keys are sorted and each position sits on one line so diffs stay readable.
+
+`workshop pack check` needs no engine. It verifies every FEN is legal, every move is legal and unambiguous, pools and chess blocks are well formed, and `chess-evaluations.json` has every learner-move position with exact legal moves and no unused entries: for `"best"`, the line's move must be Best and at most 3 legal moves may be Best; for `"idea"`, the line's and accepted moves must be Best or Good unless `gambit = true`; for `"sound"`, the line's move must be Best or Good; pool positions are checked as `"best"`, dropping none silently. Missing or stale evaluations fail the check and name `workshop pack analyse`.
 
 ## Timed rounds
 

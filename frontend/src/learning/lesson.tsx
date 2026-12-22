@@ -15,6 +15,7 @@ import {
   advanceKnowCheck,
   answerKnowCheck,
   checkedSegments,
+  isChoiceCheck,
   type KnowCheck,
   markKnowCheck,
   missedSegments,
@@ -143,6 +144,15 @@ function SegmentCheck({
    */
   explain?: boolean;
 }) {
+  if (!isChoiceCheck(check)) {
+    return (
+      <section class="lesson-check" aria-label="Check">
+        <h3 class="tracks-heading">{heading}</h3>
+        <Markdown text={check.prompt} />
+        <p class="muted">Move checks are not yet available in the app.</p>
+      </section>
+    );
+  }
   const answered = chosen !== undefined;
   const right = chosen === check.answer;
   return (
@@ -682,7 +692,7 @@ function LessonBody({
     if (!segment) return null;
     const chosenCheck = progress.checks[segIndex];
     const checkAnswered = chosenCheck !== undefined;
-    const canContinue = segment.check === null || checkAnswered;
+    const canContinue = !isChoiceCheck(segment.check) || checkAnswered;
 
     return (
       <article class="lesson-card" aria-label={segment.title}>
@@ -738,7 +748,13 @@ function LessonBody({
             <button
               type="button"
               class="pill primary lesson-continue"
-              onClick={() => update((current) => advanceFromSegment(lesson, current, segIndex))}
+              onClick={() => {
+                if (segIndex + 1 >= lesson.segments.length && lesson.explain === null) {
+                  goToRecap();
+                } else {
+                  update((current) => advanceFromSegment(lesson, current, segIndex));
+                }
+              }}
             >
               Continue
             </button>
@@ -748,7 +764,7 @@ function LessonBody({
     );
   }
 
-  if (progress.stage.kind === "explain") {
+  if (progress.stage.kind === "explain" && lesson.explain !== null) {
     return (
       <article class="lesson-card" aria-label="Explain">
         <p class="lesson-step-label muted">Explain in your own words</p>
@@ -764,10 +780,12 @@ function LessonBody({
                 <p class="learn-text">{progress.explainText}</p>
               </section>
             ) : null}
-            <section class="learn-answer" aria-label="Explain answer">
-              <h3 class="tracks-heading">Explain answer</h3>
-              <Markdown text={lesson.explain_answer} />
-            </section>
+            {lesson.explain_answer ? (
+              <section class="learn-answer" aria-label="Explain answer">
+                <h3 class="tracks-heading">Explain answer</h3>
+                <Markdown text={lesson.explain_answer} />
+              </section>
+            ) : null}
             <button type="button" class="pill primary wide" onClick={goToRecap}>
               Continue
             </button>
@@ -1027,7 +1045,7 @@ function KnowCheckBody({
     return (
       <article class="lesson-card" aria-label="I know this">
         <p class="lesson-step-label muted">I know this · Explain in your own words</p>
-        <Markdown text={lesson.explain} class="learn-prompt" />
+        <Markdown text={lesson.explain ?? ""} class="learn-prompt" />
         <form
           class="learn-form"
           onSubmit={(event) => {
@@ -1087,7 +1105,7 @@ function KnowCheckBody({
         </section>
         <section class="learn-answer" aria-label="Explain answer">
           <h3 class="tracks-heading">Explain answer</h3>
-          <Markdown text={lesson.explain_answer} />
+          <Markdown text={lesson.explain_answer ?? ""} />
         </section>
         <ReadMore sources={lesson.sources} />
         <button type="button" class="pill primary wide" onClick={onDone}>
@@ -1117,7 +1135,7 @@ function KnowCheckBody({
           <ol class="lesson-recap-list">
             {missed.map((segment) => {
               const segmentCheck = lesson.segments[segment]?.check;
-              if (!segmentCheck) return null;
+              if (!isChoiceCheck(segmentCheck)) return null;
               const picked = check.answers[segment];
               return (
                 <li key={segment} class="lesson-recap-guess">

@@ -1,0 +1,21 @@
+[package]
+name = "workshop-chess"
+version = "0.0.0"
+edition.workspace = true
+description = "Chess positions, moves, UCI engine analysis, verdicts, PGN reading and learner level"
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+workshop-common.workspace = true
+anyhow.workspace = true
+owlchess.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
