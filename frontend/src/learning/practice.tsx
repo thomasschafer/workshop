@@ -1,5 +1,9 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { ApiError, ConnectionError, connection } from "../api";
+import { hasChessBlocks, splitChessBlocks } from "../chess/block";
+import { ChessHub, isChessTrack } from "../chess/ChessHub";
+import { LazyChessDiagram, LazyChessItemView } from "../chess/lazy";
+import type { Side, Strength } from "../chess/types";
 import { codingApi } from "../coding/api";
 import { CodingItems, toDo } from "../coding/screen";
 import type { Overview } from "../coding/types";
@@ -44,15 +48,35 @@ export function useLearning() {
   return learning();
 }
 
-/** Formatted Markdown from a pack, with raw HTML escaped and unsafe links dropped. */
+/** Formatted Markdown from a pack, with raw HTML escaped, unsafe links dropped, and ```chess diagrams rendered. */
 export function Markdown({ text, class: className = "" }: { text: string; class?: string }) {
   const render = useMarkdown();
-  if (render === null) return <div class={`learn-text ${className}`}>{text}</div>;
+  if (!hasChessBlocks(text)) {
+    if (render === null) return <div class={`learn-text ${className}`}>{text}</div>;
+    return (
+      <div
+        class={`learn-text markdown ${className}`}
+        dangerouslySetInnerHTML={{ __html: render(text) }}
+      />
+    );
+  }
+  const parts = splitChessBlocks(text);
   return (
-    <div
-      class={`learn-text markdown ${className}`}
-      dangerouslySetInnerHTML={{ __html: render(text) }}
-    />
+    <div class={`learn-text ${className}`}>
+      {parts.map((part, i) =>
+        part.kind === "chess" ? (
+          <LazyChessDiagram key={`chess-${i}`} body={part.body} />
+        ) : render === null ? (
+          <div key={`txt-${i}`}>{part.text}</div>
+        ) : (
+          <div
+            key={`md-${i}`}
+            class="markdown"
+            dangerouslySetInnerHTML={{ __html: render(part.text) }}
+          />
+        ),
+      )}
+    </div>
   );
 }
 
@@ -110,16 +134,23 @@ function flowRefsOf(entries: FlowEntry[]): FlowRef[] {
 export function Practice({
   track,
   serverDictation,
+  hasChessEngine = false,
   initialFlow = null,
   onSaveFlow,
   onHome,
   onOpenProblem,
   onOpenLesson,
   onOpenLab,
+  onOpenToday,
+  onOpenPuzzles,
+  onOpenChessPlay,
+  onPlayOn,
 }: {
   track: TrackId;
   /** Whether Whisper is ready on the server, for explaining answers aloud. */
   serverDictation: boolean;
+  /** Whether a UCI chess engine is available on the server. */
+  hasChessEngine?: boolean;
   /** Suspended flow restored when returning from a lesson opened during this sitting. */
   initialFlow?: PracticeFlow | null;
   /** Saves the flow before navigating to a lesson so finishing or going back carries on. */
@@ -131,6 +162,14 @@ export function Practice({
   onOpenLesson: (item: string, options?: OpenLessonOptions) => void;
   /** Opens one of the track's labs, by its key. */
   onOpenLab: (item: string) => void;
+  /** Opens today's chess position for a chess-mix. */
+  onOpenToday?: (mixKey: string) => void;
+  /** Opens a mixed chess puzzles run. */
+  onOpenPuzzles?: (mixKey: string) => void;
+  /** Opens a chess-play position against the engine. */
+  onOpenChessPlay?: (playKey: string) => void;
+  /** Opens free "Play on from here" continuation after a chess line ends. */
+  onPlayOn?: (fen: string, side: Side, strength: Strength) => void;
 }) {
   const state = useLearning();
   const deck = state.deck;
@@ -171,6 +210,8 @@ export function Practice({
   );
   const [results, setResults] = useState<Result[]>(restored.results);
   const seenLessonsRef = useRef<Set<string>>(new Set(restored.seenLessons));
+  // For tracks with chess items, start on the Chess hub unless resuming an active Learn flow.
+  const [learnActive, setLearnActive] = useState(restored.fromFlow);
   // The deck's ready once it's been fetched, or right away if the device has one.
   const [tried, setTried] = useState(false);
 
@@ -387,6 +428,38 @@ export function Practice({
     if (nextEntries.length > 0) setCurrentStep({ entries: nextEntries, at: 0 });
   };
 
+  const chessTrack = isChessTrack(deck, track);
+  if (chessTrack && !learnActive) {
+    return (
+      <div class="learn">
+        {header}
+        {state.syncStatus.error ? (
+          <div class="banner" role="alert">
+            Couldn't sync: {state.syncStatus.error}. Your answers are kept on this device.
+          </div>
+        ) : null}
+        <main class="learn-content">
+          <ChessHub
+            deck={deck}
+            track={track}
+            hasChessEngine={hasChessEngine}
+            onStartLearn={() => {
+              startStep();
+              setLearnActive(true);
+            }}
+            onOpenToday={(mixKey) => onOpenToday?.(mixKey)}
+            onOpenPuzzles={(mixKey) => onOpenPuzzles?.(mixKey)}
+            onOpenPlay={(playKey) => onOpenChessPlay?.(playKey)}
+            onOpenLesson={(lessonKey) => onOpenLesson(lessonKey, { returnToTrack: track })}
+            onBringBack={bringBack}
+          />
+          <TrackLabs deck={deck} track={track} onOpen={onOpenLab} />
+          <TrackProblems track={track} onOpen={onOpenProblem} />
+        </main>
+      </div>
+    );
+  }
+
   return (
     <div class="learn">
       {header}
@@ -406,10 +479,17 @@ export function Practice({
       >
         {current ? (
           <>
-            <p class="learn-count muted">
-              {results.length > 0 ? `${results.length} done · ` : ""}
-              {weekTime(deck, track, week.minutesThisWeek)}
-            </p>
+            <div class="chess-board-bar">
+              <p class="learn-count muted">
+                {results.length > 0 ? `${results.length} done · ` : ""}
+                {weekTime(deck, track, week.minutesThisWeek)}
+              </p>
+              {chessTrack ? (
+                <button type="button" class="chess-flip-btn" onClick={() => setLearnActive(false)}>
+                  Back to {name}
+                </button>
+              ) : null}
+            </div>
             {current.kind === "lesson" ? (
               <LessonFlowCard
                 key={current.lesson.key}
@@ -428,6 +508,7 @@ export function Practice({
                 onOpenLesson={(lessonKey, segmentIndex, right) =>
                   openLessonFromItem(current.item.key, lessonKey, segmentIndex, right)
                 }
+                {...(onPlayOn ? { onPlayOn } : {})}
               />
             )}
           </>
@@ -437,7 +518,8 @@ export function Practice({
               deck={deck}
               track={track}
               results={results}
-              onHome={onHome}
+              onHome={chessTrack ? () => setLearnActive(false) : onHome}
+              homeLabel={chessTrack ? `Back to ${name}` : "Home"}
               onBringBack={bringBack}
             />
             <TrackLessons deck={deck} track={track} onOpen={(item) => onOpenLesson(item)} />
@@ -516,6 +598,7 @@ export function ItemView({
   serverDictation,
   onDone,
   onOpenLesson,
+  onPlayOn,
 }: {
   item: DeckItem;
   /** Whether it's a card with follow-up questions under way, to carry on with. */
@@ -524,6 +607,8 @@ export function ItemView({
   onDone: (right: boolean | null) => void;
   /** Opens the item's lesson (or a single segment) via "Teach me" or "Revisit the lesson". */
   onOpenLesson?: (lessonKey: string, segmentIndex: number | null, right: boolean | null) => void;
+  /** Opens free "Play on from here" continuation after a chess line ends. */
+  onPlayOn?: (fen: string, side: Side, strength: Strength) => void;
 }) {
   const shown = useRef(Date.now());
   // Remember whether the previous attempt was wrong/Forgot before this attempt is recorded.
@@ -653,13 +738,28 @@ export function ItemView({
           onRevisit={canRevisit ? () => revisit(false) : undefined}
         />
       ) : item.kind === "chess" ? (
-        <section class="learn-card">
-          <Markdown text={item.prompt} class="learn-prompt" />
-          <p class="muted">Chess board practice is not yet available in the app.</p>
-          <button type="button" class="pill primary wide" onClick={() => onDone(null)}>
-            Skip
-          </button>
-        </section>
+        <LazyChessItemView
+          item={item}
+          canRevisit={canRevisit}
+          onRecord={record}
+          onAnswerFixed={answerFixed}
+          onChoose={choose}
+          onNext={onDone}
+          onTeachMe={linkedLesson ? (extra) => teachMe(false, extra) : undefined}
+          onRequestLesson={linkedLesson ? undefined : (extra) => requestLesson(extra)}
+          onRevisit={canRevisit ? () => revisit(false) : undefined}
+          onFlag={(note) => {
+            learning().flag({
+              id: newId(),
+              item: item.key,
+              at: Date.now(),
+              flagged: true,
+              ...(note ? { note } : {}),
+            });
+            onDone(null);
+          }}
+          {...(onPlayOn ? { onPlayOn } : {})}
+        />
       ) : (
         <TypedAnswer
           prompt={{
@@ -1464,12 +1564,14 @@ function Done({
   track,
   results,
   onHome,
+  homeLabel = "Home",
   onBringBack,
 }: {
   deck: Deck;
   track: TrackId;
   results: Result[];
   onHome: () => void;
+  homeLabel?: string;
   onBringBack: (key: string) => void;
 }) {
   const state = learning();
@@ -1510,7 +1612,7 @@ function Done({
       </p>
       <span class="learn-actions">
         <button type="button" class="pill" onClick={onHome}>
-          Home
+          {homeLabel}
         </button>
       </span>
       <RetiredList

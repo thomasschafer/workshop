@@ -1,0 +1,569 @@
+/* Chess board, items, diagrams, puzzles and Play it out.
+   Colours derive from Workshop's theme variables so every light, dark and custom theme stays legible. */
+
+:root {
+  --chess-sq-light: color-mix(in srgb, var(--surface) 90%, var(--accent) 10%);
+  --chess-sq-dark: color-mix(in srgb, var(--surface) 54%, var(--accent) 46%);
+  --chess-coord-light: color-mix(in srgb, var(--fg) 76%, var(--surface) 24%);
+  --chess-coord-dark: var(--fg);
+  --chess-last-move: color-mix(in srgb, var(--star) 42%, transparent);
+  --chess-selected: color-mix(in srgb, var(--accent) 44%, transparent);
+  --chess-marked: color-mix(in srgb, var(--accent) 26%, transparent);
+  --chess-drag-over: color-mix(in srgb, var(--accent) 36%, transparent);
+  --chess-dot: color-mix(in srgb, var(--fg) 36%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --chess-sq-light: color-mix(in srgb, var(--fg) 74%, var(--accent) 26%);
+    --chess-sq-dark: color-mix(
+      in srgb,
+      color-mix(in srgb, var(--accent) 62%, var(--fg)) 66%,
+      var(--bg)
+    );
+    --chess-coord-light: var(--bg);
+    --chess-coord-dark: var(--bg);
+    --chess-last-move: color-mix(in srgb, var(--star) 45%, transparent);
+    --chess-selected: color-mix(in srgb, var(--accent) 46%, transparent);
+    --chess-marked: color-mix(in srgb, var(--accent) 32%, transparent);
+    --chess-drag-over: color-mix(in srgb, var(--accent) 42%, transparent);
+    --chess-dot: color-mix(in srgb, var(--bg) 56%, transparent);
+  }
+}
+
+.chess-board-wrap {
+  width: 100%;
+  max-width: min(100%, 420px);
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chess-board-wrap.compact {
+  max-width: min(100%, 340px);
+}
+
+.chess-board {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(8, minmax(0, 1fr));
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+  /* Prevent scroll/zoom while dragging pieces on the board; swiping elsewhere still scrolls. */
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.chess-sq {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  min-width: 0;
+  min-height: 0;
+  background: var(--chess-sq-light);
+  touch-action: none;
+}
+
+.chess-sq.dark {
+  background: var(--chess-sq-dark);
+}
+
+.chess-sq.movable {
+  cursor: grab;
+}
+
+.chess-sq.last-move::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--chess-last-move);
+  pointer-events: none;
+}
+
+.chess-sq.marked::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--chess-marked);
+  box-shadow: inset 0 0 0 3px var(--accent);
+  pointer-events: none;
+}
+
+.chess-sq.selected::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--chess-selected);
+  box-shadow: inset 0 0 0 3px var(--accent);
+  pointer-events: none;
+}
+
+.chess-sq.drag-over::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--chess-drag-over);
+  box-shadow: inset 0 0 0 3px var(--fg);
+  pointer-events: none;
+  z-index: 3;
+}
+
+.chess-sq.check::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle,
+    color-mix(in srgb, var(--error) 85%, transparent) 0%,
+    color-mix(in srgb, var(--error) 48%, transparent) 55%,
+    transparent 78%
+  );
+  pointer-events: none;
+}
+
+.chess-sq:focus-visible {
+  outline: 3px solid var(--accent);
+  outline-offset: -3px;
+  z-index: 4;
+}
+
+.chess-piece {
+  position: relative;
+  z-index: 2;
+  width: 88%;
+  height: 88%;
+  object-fit: contain;
+  pointer-events: none;
+}
+
+.chess-piece.dragging-origin {
+  opacity: 0.28;
+}
+
+.chess-piece.chess-piece-animating {
+  transition: transform 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chess-piece.chess-piece-animating {
+    transition: none;
+  }
+}
+
+.chess-drag-ghost {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 10;
+  pointer-events: none;
+  filter: drop-shadow(0 6px 10px rgba(0, 0, 0, 0.35));
+}
+
+.chess-coord {
+  position: absolute;
+  z-index: 1;
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.chess-sq.light .chess-coord {
+  color: var(--chess-coord-light);
+}
+
+.chess-sq.dark .chess-coord {
+  color: var(--chess-coord-dark);
+}
+
+.chess-coord-rank {
+  top: 2px;
+  left: 3px;
+}
+
+.chess-coord-file {
+  bottom: 2px;
+  right: 3px;
+}
+
+.chess-target-dot {
+  position: absolute;
+  z-index: 3;
+  width: 30%;
+  height: 30%;
+  border-radius: 50%;
+  background: var(--chess-dot);
+  pointer-events: none;
+}
+
+.chess-target-ring {
+  position: absolute;
+  z-index: 3;
+  inset: 7%;
+  border-radius: 50%;
+  border: 4px solid var(--chess-dot);
+  pointer-events: none;
+}
+
+.chess-arrows {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 5;
+  pointer-events: none;
+}
+
+.chess-arrow-line {
+  stroke-width: 14;
+  stroke-linecap: round;
+  opacity: 0.78;
+}
+
+.chess-arrow-line.accent {
+  stroke: var(--accent);
+}
+.chess-arrow-head.accent {
+  fill: var(--accent);
+}
+.chess-arrow-line.ok {
+  stroke: var(--ok);
+}
+.chess-arrow-head.ok {
+  fill: var(--ok);
+}
+.chess-arrow-line.warn {
+  stroke: var(--warn);
+}
+.chess-arrow-head.warn {
+  fill: var(--warn);
+}
+
+.chess-promo-backdrop {
+  position: absolute;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--bg) 68%, transparent);
+}
+
+.chess-promo-picker {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+  max-width: 92%;
+}
+
+.chess-promo-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  min-width: 56px;
+  min-height: 56px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+  font-size: 12px;
+}
+
+.chess-promo-btn img {
+  width: 36px;
+  height: 36px;
+}
+
+.chess-board-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.chess-flip-btn {
+  padding: 4px 10px;
+  min-height: 32px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  font-size: 12px;
+}
+
+/* Chess practice items, status banners, stepper controls */
+.chess-item {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.chess-status {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.chess-status.ok {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.chess-status.warn {
+  border-color: var(--warn);
+  color: var(--warn);
+}
+
+.chess-status.error {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+.chess-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.chess-controls .pill {
+  min-height: 40px;
+  padding: 6px 14px;
+  font-size: 14px;
+}
+
+.chess-diagram {
+  margin: 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: center;
+}
+
+.chess-diagram-caption {
+  margin: 0;
+  font-size: 13px;
+  text-align: center;
+}
+
+.chess-stepper {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.chess-stepper .pill {
+  min-height: 34px;
+  padding: 4px 10px;
+  font-size: 12px;
+}
+
+.chess-lessons-details {
+  font-size: 13px;
+}
+
+.chess-lessons-details > summary {
+  cursor: pointer;
+  padding: 4px 2px;
+}
+
+.chess-lessons-details .learn-lessons {
+  margin-top: 6px;
+}
+
+.chess-lessons-details .tracks-heading {
+  display: none;
+}
+
+.chess-move-counter {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+}
+
+/* Chess track hub */
+.chess-hub {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.chess-hub-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chess-hub-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  text-align: left;
+}
+
+.chess-hub-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.chess-hub-card-title {
+  font-weight: 600;
+  font-size: 15px;
+}
+
+.chess-hub-badge {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  white-space: nowrap;
+}
+
+.chess-hub-badge.done {
+  border-color: var(--ok);
+  color: var(--ok);
+}
+
+.chess-hub-detail {
+  margin: 0;
+  font-size: 13px;
+}
+
+.chess-games-box {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+}
+
+.chess-games-tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.chess-games-tabs .pill {
+  min-height: 36px;
+  padding: 4px 12px;
+  font-size: 13px;
+}
+
+.chess-games-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.chess-games-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.chess-games-form input,
+.chess-games-form textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg);
+}
+
+/* Play it out screen */
+.chess-play-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 13px;
+  margin: 0;
+}
+
+.chess-play-strength {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.chess-play-strength select {
+  padding: 4px 8px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+}
+
+.chess-mistakes-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.chess-mistake-btn {
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--surface);
+  font-size: 13px;
+}
+
+.chess-mistake-btn.active {
+  border-color: var(--accent);
+}
+
+.chess-explore-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.chess-hint-box {
+  margin: 0;
+  padding: 10px 12px;
+  border: 1px dashed var(--accent);
+  border-radius: var(--radius);
+  background: var(--surface);
+  font-size: 14px;
+}

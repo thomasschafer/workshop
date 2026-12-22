@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+import { hasChessBlocks, splitChessBlocks } from "../chess/block";
+import { LazyChessDiagram, LazyChessMoveCheck } from "../chess/lazy";
 import { errorMessage } from "../errors";
 import { gradingApi } from "../grading/api";
 import { ExplainAloud } from "../grading/explain";
@@ -14,6 +16,7 @@ import "./lesson.css";
 import {
   advanceKnowCheck,
   answerKnowCheck,
+  type CheckAnswer,
   checkedSegments,
   isChoiceCheck,
   type KnowCheck,
@@ -45,9 +48,9 @@ import type { Deck, DeckLesson, DeckLessonCheck, DeckLessonImage, DeckLessonSour
 
 /**
  * Segment Markdown with embedded SVG diagrams (DOMPurify-sanitised inline so they take
- * currentColor) and PNG images from the deck.
+ * currentColor), PNG images from the deck, and fenced ```chess diagrams.
  */
-function LessonMarkdown({
+function LessonHtmlChunk({
   text,
   images,
   class: className = "",
@@ -83,6 +86,32 @@ function LessonMarkdown({
 
   if (render === null) return <div class={`learn-text ${className}`}>{text}</div>;
   return <div ref={hostRef} class={`learn-text markdown ${className}`} />;
+}
+
+function LessonMarkdown({
+  text,
+  images,
+  class: className = "",
+}: {
+  text: string;
+  images: Record<string, DeckLessonImage>;
+  class?: string;
+}) {
+  if (!hasChessBlocks(text)) {
+    return <LessonHtmlChunk text={text} images={images} class={className} />;
+  }
+  const parts = splitChessBlocks(text);
+  return (
+    <div class={`learn-text ${className}`}>
+      {parts.map((part, i) =>
+        part.kind === "chess" ? (
+          <LazyChessDiagram key={`chess-${i}`} body={part.body} />
+        ) : (
+          <LessonHtmlChunk key={`md-${i}`} text={part.text} images={images} />
+        ),
+      )}
+    </div>
+  );
 }
 
 /** The lessons in a track, listed with title, rough duration, completion status and unmet prerequisites. */
@@ -135,8 +164,8 @@ function SegmentCheck({
   explain = true,
 }: {
   check: DeckLessonCheck;
-  chosen: number | undefined;
-  onChoose: (choiceIndex: number) => void;
+  chosen: CheckAnswer | undefined;
+  onChoose: (choice: CheckAnswer) => void;
   heading?: string;
   /**
    * Whether answering shows the right answer and its explanation, or, as in "I know this", only
@@ -145,11 +174,17 @@ function SegmentCheck({
   explain?: boolean;
 }) {
   if (!isChoiceCheck(check)) {
+    const answered = chosen === "right" || chosen === "wrong" ? chosen : undefined;
     return (
       <section class="lesson-check" aria-label="Check">
         <h3 class="tracks-heading">{heading}</h3>
         <Markdown text={check.prompt} />
-        <p class="muted">Move checks are not yet available in the app.</p>
+        <LazyChessMoveCheck
+          check={check}
+          answered={answered}
+          explain={explain}
+          onComplete={(outcome) => onChoose(outcome)}
+        />
       </section>
     );
   }
@@ -410,7 +445,7 @@ function SingleSegmentBody({
   onDone: () => void;
 }) {
   const segment = lesson.segments[segmentIndex];
-  const [chosen, setChosen] = useState<number | undefined>(undefined);
+  const [chosen, setChosen] = useState<CheckAnswer | undefined>(undefined);
   if (!segment) return null;
   const canContinue = segment.check === null || chosen !== undefined;
   return (
@@ -564,7 +599,16 @@ function LessonBody({
         check={check}
         online={online}
         serverDictation={serverDictation}
-        onChange={(change) => update((current) => updateKnowCheck(current, change))}
+        onChange={(change) => {
+          const cur = progressRef.current.knowCheck;
+          if (cur === null) return;
+          const next = change(cur);
+          if (next.stage.kind === "passed" && cur.stage.kind !== "passed") {
+            complete((current) => stampCompletion({ ...current, knowCheck: next }, newId));
+          } else {
+            update((current) => ({ ...current, knowCheck: next }));
+          }
+        }}
         onMarked={(marked) => {
           const current = progressRef.current.knowCheck;
           if (current === null) return;
@@ -692,7 +736,7 @@ function LessonBody({
     if (!segment) return null;
     const chosenCheck = progress.checks[segIndex];
     const checkAnswered = chosenCheck !== undefined;
-    const canContinue = !isChoiceCheck(segment.check) || checkAnswered;
+    const canContinue = segment.check === null || checkAnswered;
 
     return (
       <article class="lesson-card" aria-label={segment.title}>
@@ -978,7 +1022,7 @@ function KnowCheckBody({
   const stage = check.stage;
   const segments = checkedSegments(lesson);
 
-  if (!online && (stage.kind === "check" || stage.kind === "explain")) {
+  if (!online && lesson.explain !== null && (stage.kind === "check" || stage.kind === "explain")) {
     return (
       <article class="lesson-card" aria-label="I know this">
         <p class="lesson-step-label muted">I know this · {lesson.title}</p>
@@ -1095,18 +1139,23 @@ function KnowCheckBody({
           <p class="lesson-meta muted">{lesson.title}</p>
         </div>
         <p class="lesson-know-result">
-          You got every check right and explained it well, so the lesson's skipped and counts as
-          done. Questions that wait for it start tomorrow.
+          {lesson.explain === null
+            ? "You got every check right, so the lesson's skipped and counts as done. Questions that wait for it start tomorrow."
+            : "You got every check right and explained it well, so the lesson's skipped and counts as done. Questions that wait for it start tomorrow."}
         </p>
         {check.marked ? <KnowCheckMark marked={check.marked} /> : null}
-        <section class="lesson-your-answer" aria-label="Your explanation">
-          <h3 class="tracks-heading">Your explanation</h3>
-          <p class="learn-text">{check.explainText}</p>
-        </section>
-        <section class="learn-answer" aria-label="Explain answer">
-          <h3 class="tracks-heading">Explain answer</h3>
-          <Markdown text={lesson.explain_answer ?? ""} />
-        </section>
+        {lesson.explain !== null ? (
+          <>
+            <section class="lesson-your-answer" aria-label="Your explanation">
+              <h3 class="tracks-heading">Your explanation</h3>
+              <p class="learn-text">{check.explainText}</p>
+            </section>
+            <section class="learn-answer" aria-label="Explain answer">
+              <h3 class="tracks-heading">Explain answer</h3>
+              <Markdown text={lesson.explain_answer ?? ""} />
+            </section>
+          </>
+        ) : null}
         <ReadMore sources={lesson.sources} />
         <button type="button" class="pill primary wide" onClick={onDone}>
           Done
@@ -1135,13 +1184,22 @@ function KnowCheckBody({
           <ol class="lesson-recap-list">
             {missed.map((segment) => {
               const segmentCheck = lesson.segments[segment]?.check;
-              if (!isChoiceCheck(segmentCheck)) return null;
+              if (!segmentCheck) return null;
+              if (!isChoiceCheck(segmentCheck)) {
+                return (
+                  <li key={segment} class="lesson-recap-guess">
+                    <Markdown text={segmentCheck.prompt} />
+                    <p class="lesson-recap-answer">Right move: {segmentCheck.play.join(" / ")}</p>
+                    <Markdown text={segmentCheck.explanation} class="muted" />
+                  </li>
+                );
+              }
               const picked = check.answers[segment];
               return (
                 <li key={segment} class="lesson-recap-guess">
                   <Markdown text={segmentCheck.prompt} />
                   <p class="lesson-recap-picked muted">
-                    Your answer: {picked === undefined ? "" : segmentCheck.choices[picked]}
+                    Your answer: {typeof picked === "number" ? segmentCheck.choices[picked] : ""}
                   </p>
                   <p class="lesson-recap-answer">
                     Right answer: {segmentCheck.choices[segmentCheck.answer]}

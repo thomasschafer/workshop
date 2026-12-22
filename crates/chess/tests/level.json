@@ -1,0 +1,105 @@
+[
+  {
+    "name": "no attempts",
+    "attempts": [],
+    "level": 1000.0,
+    "target": 900
+  },
+  {
+    "name": "single equal solve",
+    "attempts": [{ "rating": 1000, "solved": true }],
+    "level": 1040.0,
+    "target": 940
+  },
+  {
+    "name": "single equal miss",
+    "attempts": [{ "rating": 1000, "solved": false }],
+    "level": 960.0,
+    "target": 860
+  },
+  {
+    "name": "three mixed attempts",
+    "attempts": [
+      { "rating": 900, "solved": true },
+      { "rating": 1100, "solved": false },
+      { "rating": 1050, "solved": true }
+    ],
+    "level": 1040.7235370021056,
+    "target": 941
+  },
+  {
+    "name": "past K decay after 20 attempts",
+    "attempts": [
+      { "rating": 1000, "solved": true },
+      { "rating": 1000, "solved": false },
+      { "rating": 1000, "solved": true },
+      { "rating": 1000, "solved": false },
+      { "rating": 1000, "solved": true },
+      { "rating": 1000, "solved": false },
+      { "rating": 1000, "solved": true },
+      { "rating": 1000, "solved": false },
+      { "rating": 1000, "solved": true },
+      { "rating": 1000, "solved": false },
+      { "rating": 1000, "solved": true },
+      { "rating": 1000, "solved": false },
+      { "rating": 1000, "solved": true },
+      { "rating": 1000, "solved": false },
+      { "rating": 1000, "solved": true },
+      { "rating": 1000, "solved": false },
+      { "rating": 1000, "solved": true },
+      { "rating": 1000, "solved": false },
+      { "rating": 1000, "solved": true },
+      { "rating": 1000, "solved": false },
+      { "rating": 1200, "solved": true }
+    ],
+    "level": 1016.1748281978189,
+    "target": 916
+  },
+  {
+    "name": "floor clamp at 400",
+    "attempts": [
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false },
+      { "rating": 400, "solved": false }
+    ],
+    "level": 400.0,
+    "target": 400
+  }
+]

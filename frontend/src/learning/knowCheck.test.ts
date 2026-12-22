@@ -234,4 +234,45 @@ describe("the know check", () => {
     const one = makeLesson({ segments: [{ title: "One", body: "Body 1", check: check(1) }] });
     expect(clampKnowCheck(one, answered({ 0: 1 }))).toBeNull();
   });
+
+  it("supports move checks and skips explain when a lesson omits it", () => {
+    const moveCheck: DeckLessonCheck = {
+      prompt: "Find the mate.",
+      fen: "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1",
+      setup: null,
+      setup_uci: null,
+      position_fen: "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1",
+      play: ["Re8#"],
+      play_uci: ["e1e8"],
+      goal: "best",
+      gambit: false,
+      explanation: "Back-rank mate.",
+      evaluations: {},
+    };
+    const noExplain = makeLesson({
+      explain: null,
+      explain_answer: null,
+      segments: [
+        { title: "One", body: "Body 1", check: moveCheck },
+        { title: "Two", body: "Body 2", check: moveCheck },
+      ],
+    });
+    expect(checkedSegments(noExplain)).toEqual([0, 1]);
+    expect(offersKnowCheck(noExplain)).toBe(true);
+
+    let c = startKnowCheck(noExplain);
+    c = advanceKnowCheck(noExplain, answerKnowCheck(noExplain, c, "right"));
+    expect(c.stage).toEqual({ kind: "check", index: 1 });
+    c = advanceKnowCheck(noExplain, answerKnowCheck(noExplain, c, "right"));
+    // Skips explain and goes straight to passed.
+    expect(c.stage).toEqual({ kind: "passed" });
+    expect(knowCheckPassed(noExplain, c.answers, null)).toBe(true);
+
+    // Missing one move check still goes to missed.
+    let c2 = startKnowCheck(noExplain);
+    c2 = advanceKnowCheck(noExplain, answerKnowCheck(noExplain, c2, "wrong"));
+    c2 = advanceKnowCheck(noExplain, answerKnowCheck(noExplain, c2, "right"));
+    expect(c2.stage).toEqual({ kind: "missed" });
+    expect(missedSegments(noExplain, c2)).toEqual([0]);
+  });
 });

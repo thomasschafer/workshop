@@ -192,22 +192,25 @@ impl PlayEngine {
             task.abort();
         }
 
+        // Take the engine out of the slot while it is in use so a cancelled or dropped request
+        // drops (and kills) the mid-search process instead of leaving stale `bestmove` output for
+        // the next request.
         let mut attempt = 0u8;
         let outcome = loop {
             attempt += 1;
-            if slot.engine.is_none() {
-                match Engine::spawn(self.configured.as_deref()).await {
-                    Ok(engine) => slot.engine = Some(engine),
+            let mut engine = match slot.engine.take() {
+                Some(engine) => engine,
+                None => match Engine::spawn(self.configured.as_deref()).await {
+                    Ok(engine) => engine,
                     Err(EngineError::NotFound { detail }) => {
                         return Err(PlayError::NoEngine(
                             EngineError::NotFound { detail }.to_string(),
                         ));
                     }
                     Err(err) => return Err(PlayError::Engine(err)),
-                }
-            }
+                },
+            };
 
-            let engine = slot.engine.as_mut().expect("just spawned");
             let step: Result<(Option<MoveJudgement>, Option<Move>), EngineError> = async {
                 let judgement = match to_judge {
                     Some((prev, mv)) => Some(engine.judge_move(prev, *mv, PLAY_JUDGE_DEPTH).await?),
@@ -222,7 +225,10 @@ impl PlayEngine {
             .await;
 
             match step {
-                Ok(res) => break Ok(res),
+                Ok(res) => {
+                    slot.engine = Some(engine);
+                    break Ok(res);
+                }
                 Err(err)
                     if attempt == 1
                         && matches!(
@@ -233,10 +239,10 @@ impl PlayEngine {
                         ) =>
                 {
                     tracing::warn!("chess play engine failed ({err}); restarting once");
-                    slot.engine = None;
+                    drop(engine);
                 }
                 Err(err) => {
-                    slot.engine = None;
+                    drop(engine);
                     break Err(PlayError::Engine(err));
                 }
             }
@@ -446,5 +452,102 @@ done
         let msg = err.to_string();
         assert!(msg.contains("Stockfish"), "{msg}");
         assert!(msg.contains("install"), "{msg}");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropped_request_kills_engine_instead_of_leaking_bestmove() {
+        let dir = tempfile::tempdir().unwrap();
+        let starts = dir.path().join("starts.log");
+        let searching = dir.path().join("searching");
+        // On a search for the slow position (after `1. e4`), touch `searching` and pause so the
+        // caller can drop the request mid-search; if the process survived it would emit a stale
+        // `bestmove a7a6`. On the fast position (after `1. d4`), reply immediately with `d7d5`.
+        let script = format!(
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    uci)
+      echo start >> "{starts}"
+      echo "id name FakeFish"
+      echo "uciok"
+      ;;
+    isready) echo "readyok" ;;
+    *"position fen rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b"*)
+      pos=after_e4
+      ;;
+    *"position fen rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b"*)
+      pos=after_d4
+      ;;
+    *"position fen "*)
+      pos=start
+      ;;
+    go*)
+      if [ "$pos" = "after_e4" ]; then
+        touch "{searching}"
+        sleep 5
+        echo "info depth 14 score cp 0 pv a7a6"
+        echo "bestmove a7a6"
+      elif [ "$pos" = "after_d4" ]; then
+        echo "info depth 14 score cp 0 pv d7d5"
+        echo "bestmove d7d5"
+      else
+        echo "info depth 14 score cp 20 pv d2d4"
+        echo "bestmove d2d4"
+      fi
+      ;;
+    quit) exit 0 ;;
+  esac
+done
+"#,
+            starts = starts.display(),
+            searching = searching.display(),
+        );
+        let engine_path = write_fake_engine(dir.path(), "slow-cancel.sh", &script);
+        let play = Arc::new(PlayEngine::new(Some(engine_path)));
+
+        let play_clone = Arc::clone(&play);
+        let handle = tokio::spawn(async move {
+            play_clone
+                .play_move(&MoveRequest {
+                    fen: Position::initial().fen(),
+                    moves: vec!["e2e4".to_owned()],
+                    side: Color::White,
+                    strength: Strength::Full,
+                })
+                .await
+        });
+
+        // Wait until the engine is genuinely mid-search on the reply for `e2e4`.
+        for _ in 0..200 {
+            if searching.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(searching.exists(), "engine never reached slow search");
+
+        // Drop the in-flight request.
+        handle.abort();
+        let _ = handle.await;
+
+        assert!(
+            !play.is_running().await,
+            "dropped request must not leave a mid-search engine in the slot"
+        );
+
+        // Next request must start a fresh engine and receive `d7d5`, never the dropped `a7a6`.
+        let resp = play
+            .play_move(&MoveRequest {
+                fen: Position::initial().fen(),
+                moves: vec!["d2d4".to_owned()],
+                side: Color::White,
+                strength: Strength::Full,
+            })
+            .await
+            .unwrap();
+        assert_eq!(resp.reply.as_ref().unwrap().uci, "d7d5");
+        let start_count = std::fs::read_to_string(&starts).unwrap().lines().count();
+        assert_eq!(start_count, 2, "expected a fresh engine after dropped turn");
     }
 }

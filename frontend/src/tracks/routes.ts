@@ -1,3 +1,4 @@
+import type { Side, Strength } from "../chess/types";
 import type { Destination, TrackId } from "./types";
 
 /** The screens the app's address can lead to. */
@@ -7,6 +8,20 @@ export type Route =
   | { screen: "practice"; track: TrackId }
   /** A lesson, or with `segment` (counting from 0), just that segment to revisit. */
   | { screen: "lesson"; item: string; segment?: number }
+  /** Today's chess position for a chess-mix (`pack/item`). */
+  | { screen: "chess-today"; item: string }
+  /** Endless mixed puzzles run for a chess-mix (`pack/item`). */
+  | { screen: "chess-puzzles"; item: string }
+  /** Play it out against the engine (`pack/item`). */
+  | { screen: "chess-play"; item: string }
+  /** Free continuation after a chess line item ends, never recorded as an attempt. */
+  | {
+      screen: "chess-play-on";
+      fen: string;
+      side: Side;
+      strength: Strength;
+      returnTrack: TrackId | null;
+    }
   | { screen: "coding"; item: string | null }
   | { screen: "design"; item: string | null }
   /** A lab, as `pack/item`. */
@@ -24,6 +39,10 @@ const HOME_PATH = "/";
 const ADVENT_OF_CODE_PATH = "/advent-of-code";
 const PRACTICE_PATH = "/practice/";
 const LESSONS_PATH = "/lessons";
+const CHESS_TODAY_PATH = "/chess/today";
+const CHESS_PUZZLES_PATH = "/chess/puzzles";
+const CHESS_PLAY_PATH = "/chess/play";
+const CHESS_PLAY_ON_PATH = "/chess/play-on";
 const CODING_PATH = "/coding";
 const DESIGN_PATH = "/design";
 const LABS_PATH = "/labs";
@@ -66,6 +85,42 @@ export function routeOf(pathname: string, search: string): Route {
     }
   }
   for (const [base, screen] of [
+    [CHESS_TODAY_PATH, "chess-today"],
+    [CHESS_PUZZLES_PATH, "chess-puzzles"],
+    [CHESS_PLAY_PATH, "chess-play"],
+  ] as const) {
+    if (pathname.startsWith(`${base}/`)) {
+      const [pack, item, ...rest] = pathname.slice(base.length + 1).split("/");
+      if (pack && item && rest.length === 0 && SLUG.test(pack) && SLUG.test(item)) {
+        return { screen, item: `${pack}/${item}` };
+      }
+    }
+  }
+  if (pathname === CHESS_PLAY_ON_PATH) {
+    const params = new URLSearchParams(search);
+    const fen = params.get("fen");
+    const side = params.get("side") === "black" ? "black" : "white";
+    const rawStrength = params.get("strength");
+    const parsedStrength =
+      rawStrength === "full"
+        ? "full"
+        : rawStrength !== null && /^\d+$/.test(rawStrength)
+          ? Math.min(3190, Math.max(600, Number(rawStrength)))
+          : 1200;
+    const rawTrack = params.get("track");
+    const returnTrack =
+      rawTrack && /^[a-z0-9-]+$|^pack:[a-z0-9-]+$/.test(rawTrack) ? (rawTrack as TrackId) : null;
+    if (fen) {
+      return {
+        screen: "chess-play-on",
+        fen,
+        side,
+        strength: parsedStrength,
+        returnTrack,
+      };
+    }
+  }
+  for (const [base, screen] of [
     [CODING_PATH, "coding"],
     [DESIGN_PATH, "design"],
     [ROUNDS_PATH, "rounds"],
@@ -103,6 +158,21 @@ export function pathOf(route: Route): string {
       return route.segment !== undefined
         ? `${LESSONS_PATH}/${route.item}?segment=${route.segment + 1}`
         : `${LESSONS_PATH}/${route.item}`;
+    case "chess-today":
+      return `${CHESS_TODAY_PATH}/${route.item}`;
+    case "chess-puzzles":
+      return `${CHESS_PUZZLES_PATH}/${route.item}`;
+    case "chess-play":
+      return `${CHESS_PLAY_PATH}/${route.item}`;
+    case "chess-play-on": {
+      const params = new URLSearchParams({
+        fen: route.fen,
+        side: route.side,
+        strength: String(route.strength),
+      });
+      if (route.returnTrack) params.set("track", route.returnTrack);
+      return `${CHESS_PLAY_ON_PATH}?${params.toString()}`;
+    }
     case "coding":
       return route.item === null ? CODING_PATH : `${CODING_PATH}/${route.item}`;
     case "design":

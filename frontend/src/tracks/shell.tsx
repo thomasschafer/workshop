@@ -1,6 +1,12 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { api, type Bootstrap, bootstrapWasStale, connection, onNetworkOnline } from "../api";
 import { App } from "../app";
+import {
+  LazyChessPlayOnScreen,
+  LazyChessPlayScreen,
+  LazyChessPuzzlesScreen,
+  LazyChessTodayScreen,
+} from "../chess/lazy";
 import { CodingScreen } from "../coding/screen";
 import { errorMessage } from "../errors";
 import { DesignScreen } from "../grading/design";
@@ -275,6 +281,7 @@ export function Shell({ boot: initialBoot }: { boot: Bootstrap }) {
             key={route.track}
             track={route.track}
             serverDictation={boot.server_dictation}
+            hasChessEngine={boot.has_chess_engine ?? false}
             initialFlow={flow}
             onSaveFlow={(saved) => {
               suspendedFlow.current[route.track] = saved;
@@ -283,9 +290,64 @@ export function Shell({ boot: initialBoot }: { boot: Bootstrap }) {
             onOpenProblem={(item) => void go({ kind: "coding", item })}
             onOpenLesson={openLesson}
             onOpenLab={(item) => void go({ kind: "lab", item })}
+            onOpenToday={(item) => open({ screen: "chess-today", item })}
+            onOpenPuzzles={(item) => open({ screen: "chess-puzzles", item })}
+            onOpenChessPlay={(item) => open({ screen: "chess-play", item })}
+            onPlayOn={(fen, side, strength) =>
+              open({
+                screen: "chess-play-on",
+                fen,
+                side,
+                strength,
+                returnTrack: route.track,
+              })
+            }
           />
         );
       }
+      case "chess-today":
+        return (
+          <LazyChessTodayScreen
+            key={route.item}
+            itemKey={route.item}
+            onHome={goHome}
+            onTrack={(track) => void go({ kind: "practice", track })}
+          />
+        );
+      case "chess-puzzles":
+        return (
+          <LazyChessPuzzlesScreen
+            key={route.item}
+            itemKey={route.item}
+            onHome={goHome}
+            onTrack={(track) => void go({ kind: "practice", track })}
+          />
+        );
+      case "chess-play":
+        return (
+          <LazyChessPlayScreen
+            key={route.item}
+            itemKey={route.item}
+            hasChessEngine={boot.has_chess_engine ?? false}
+            onHome={goHome}
+            onTrack={(track) => void go({ kind: "practice", track })}
+          />
+        );
+      case "chess-play-on":
+        return (
+          <LazyChessPlayOnScreen
+            key={`${route.fen}:${route.side}`}
+            fen={route.fen}
+            side={route.side}
+            initialStrength={route.strength}
+            hasChessEngine={boot.has_chess_engine ?? false}
+            onHome={goHome}
+            onBack={() => {
+              if (route.returnTrack) void go({ kind: "practice", track: route.returnTrack });
+              else history.back();
+            }}
+          />
+        );
       case "lesson": {
         const launch = lessonLaunch.current?.item === route.item ? lessonLaunch.current : null;
         return (

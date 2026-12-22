@@ -26,7 +26,7 @@
 
 - Advent of Code: every year's puzzles in your own language, with its language server, running on the sample before you submit.
 - Coding: algorithm problems solved a step at a time, checked against hidden tests and a brute force, with a tutor that won't spoil the answer, plus code to read and small codebases to debug, review and refactor.
-- Practice: cards, mental maths and probability that come back just before you'd forget them, even offline.
+- Practice: cards, mental maths, probability and chess tactics that come back just before you'd forget them, even offline, plus live chess positions against Stockfish and drills from your own games.
 - Your own packs: anything you want to learn, as a folder of Markdown files, with an author that writes new items for what you find hardest.
 - A real editor: Helix's keybindings, tree-sitter highlighting and a keyboard built for code on your phone, or dictate code instead.
 
@@ -64,6 +64,6 @@ To use it on your phone, install [Tailscale](https://tailscale.com) on your comp
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
-The track icons in `frontend/src/tracks/icons.tsx` are from [Lucide](https://lucide.dev), under the ISC licence, whose notice is at the top of that file. Most of `frontend/src/helix`, the Helix keybindings, is ported from [Helix](https://github.com/helix-editor/helix); the ported files are under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/), as Helix is, and each says so at its top.
+The track icons in `frontend/src/tracks/icons.tsx` are from [Lucide](https://lucide.dev), under the ISC licence, whose notice is at the top of that file. The chess piece SVGs in `frontend/assets/chess-pieces/` are the `rhosgfx` set by [RhosGFX](https://rhosgfx.itch.io/), taken from [lichess-org/lila](https://github.com/lichess-org/lila) under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), as noted at the top of `frontend/src/chess/pieces.ts`. Most of `frontend/src/helix`, the Helix keybindings, is ported from [Helix](https://github.com/helix-editor/helix); the ported files are under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/), as Helix is, and each says so at its top.
 
 Workshop is unofficial and isn't affiliated with Advent of Code.

@@ -2,16 +2,17 @@
 // invented puzzle already in the cache, so tests need no network, toolchain or model access.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { Chess } from "chess.js";
 
 // Each checkout has its own block of ports, one for each server, and its own homes, so the tests
 // can run in several worktrees at once.
 const checkout = createHash("sha256")
   .update(resolve(import.meta.dirname))
   .digest();
-const SERVERS = 10;
+const SERVERS = 11;
 const FIRST_PORT = 20_000 + (checkout.readUInt16BE(0) % Math.floor(10_000 / SERVERS)) * SERVERS;
 const CHECKOUT_HOME = join(tmpdir(), `workshop-e2e-${checkout.toString("hex").slice(0, 12)}`);
 
@@ -61,6 +62,10 @@ export const LABS_HOME = `${CHECKOUT_HOME}-labs`;
 /** A tenth, for a track kept out of Continue, with a home like the Coding track's. */
 export const TRACKS_PORT = port(9);
 export const TRACKS_HOME = `${CHECKOUT_HOME}-tracks`;
+
+/** An eleventh, for chess items, lessons, puzzles, play-it-out and PGN import. */
+export const CHESS_PORT = port(10);
+export const CHESS_HOME = `${CHECKOUT_HOME}-chess`;
 
 const PUZZLE = `<html><body><main>
 <article class="day-desc"><h2>--- Day 4: Counting Lines ---</h2>
@@ -1061,6 +1066,324 @@ The memory is new, so its pages are filled with zeros without reading the disk.
   };
   for (const [path, text] of Object.entries(files)) {
     const file = join(bench, path);
+    mkdirSync(join(file, ".."), { recursive: true });
+    writeFileSync(file, text);
+  }
+}
+
+export const CHESS_TRACK = "pack:chess";
+export const CHESS_MIX = "chess/mix";
+export const CHESS_PLAY = "chess/play-win";
+export const CHESS_LESSON = "chess/back-rank-basics";
+
+/**
+ * A home for chess end-to-end tests: a chess pack with lessons (with ```chess diagrams and move
+ * checks, without `explain`), line items, a choice item, two pools, a chess-mix (today + puzzles),
+ * a play-it-out position, and a deterministic stand-in UCI engine.
+ */
+export function createChessHome(): void {
+  const packDir = join(CHESS_HOME, "chess");
+  const fakeEngine = resolve(import.meta.dirname, "fake-uci.mjs");
+  try {
+    chmodSync(fakeEngine, 0o755);
+  } catch {
+    // Ignore on filesystems where chmod isn't supported.
+  }
+
+  writeHome({
+    home: CHESS_HOME,
+    port: CHESS_PORT,
+    year: 2017,
+    day: 4,
+    puzzle: PUZZLE,
+    input: "a\n",
+    stars: {},
+    model: "fake",
+    extra: `[chess]
+engine = ${JSON.stringify(fakeEngine)}
+
+[learning]
+daily_new = 20
+daily_lessons = 10
+packs = [${JSON.stringify(packDir)}]
+sample_pack = false
+`,
+  });
+
+  // Build complete MoveEval maps for every legal move in each learner position.
+  const evalPositions: Record<
+    string,
+    Record<string, { score: { cp: number } | { mate: number }; line?: string[] }>
+  > = {};
+
+  const addEval = (
+    fen: string,
+    bestUci: string,
+    options: {
+      goodUci?: string;
+      blunderUci?: string;
+      blunderLine?: string[];
+    } = {},
+  ) => {
+    const chess = new Chess(fen);
+    const key = chess.fen().split(" ").slice(0, 4).join(" ");
+    const map: Record<string, { score: { cp: number } | { mate: number }; line?: string[] }> = {};
+    for (const m of chess.moves({ verbose: true })) {
+      const uci = `${m.from}${m.to}${m.promotion ?? ""}`;
+      if (uci === bestUci) {
+        map[uci] = { score: { mate: 1 } };
+      } else if (options.goodUci && uci === options.goodUci) {
+        map[uci] = { score: { mate: 3 } };
+      } else if (options.blunderUci && uci === options.blunderUci) {
+        map[uci] = {
+          score: { cp: -200 },
+          ...(options.blunderLine ? { line: options.blunderLine } : {}),
+        };
+      } else {
+        // Pick one legal reply for punishing line if needed.
+        const after = new Chess(fen);
+        after.move(m);
+        const reply = after.moves({ verbose: true })[0];
+        const replyUci = reply ? `${reply.from}${reply.to}${reply.promotion ?? ""}` : null;
+        map[uci] = {
+          score: { cp: -100 },
+          ...(replyUci ? { line: [replyUci] } : {}),
+        };
+      }
+    }
+    evalPositions[key] = map;
+  };
+
+  // Line & lesson positions
+  addEval("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1", "e1e8", {
+    goodUci: "e1e7",
+    blunderUci: "e1e2",
+    blunderLine: ["g8f8", "e2e1"],
+  });
+  addEval("6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1", "d1d8", {
+    blunderUci: "d1d2",
+    blunderLine: ["g8f8"],
+  });
+  addEval("6k1/5ppp/8/8/8/8/5PPP/2R3K1 w - - 0 1", "c1c8");
+
+  // Pool A: 5 back-rank rook mates (setup move by Black, then White mates on rank 8).
+  const poolARows: [string, string, string, number][] = [
+    ["pa-1", "5k2/5ppp/8/8/8/P7/5PPP/4R1K1 b - - 0 1", "f8g8 e1e8", 900],
+    ["pa-2", "5k2/5ppp/8/8/8/1P6/5PPP/4R1K1 b - - 0 1", "f8g8 e1e8", 920],
+    ["pa-3", "5k2/5ppp/8/8/8/2P5/5PPP/4R1K1 b - - 0 1", "f8g8 e1e8", 940],
+    ["pa-4", "5k2/5ppp/8/8/P7/8/5PPP/4R1K1 b - - 0 1", "f8g8 e1e8", 960],
+    ["pa-5", "5k2/5ppp/8/8/1P6/8/5PPP/4R1K1 b - - 0 1", "f8g8 e1e8", 980],
+  ];
+  for (const [, fen, moves] of poolARows) {
+    const [setup, best] = moves.split(" ");
+    const c = new Chess(fen);
+    if (setup) c.move({ from: setup.slice(0, 2), to: setup.slice(2, 4) });
+    if (best) addEval(c.fen(), best);
+  }
+
+  // Pool B: 5 back-rank queen mates.
+  const poolBRows: [string, string, string, number][] = [
+    ["pb-1", "5k2/5ppp/8/8/8/P7/5PPP/3Q2K1 b - - 0 1", "f8g8 d1d8", 910],
+    ["pb-2", "5k2/5ppp/8/8/8/1P6/5PPP/3Q2K1 b - - 0 1", "f8g8 d1d8", 930],
+    ["pb-3", "5k2/5ppp/8/8/8/2P5/5PPP/3Q2K1 b - - 0 1", "f8g8 d1d8", 950],
+    ["pb-4", "5k2/5ppp/8/8/P7/8/5PPP/3Q2K1 b - - 0 1", "f8g8 d1d8", 970],
+    ["pb-5", "5k2/5ppp/8/8/1P6/8/5PPP/3Q2K1 b - - 0 1", "f8g8 d1d8", 990],
+  ];
+  for (const [, fen, moves] of poolBRows) {
+    const [setup, best] = moves.split(" ");
+    const c = new Chess(fen);
+    if (setup) c.move({ from: setup.slice(0, 2), to: setup.slice(2, 4) });
+    if (best) addEval(c.fen(), best);
+  }
+
+  const csvOf = (rows: [string, string, string, number][]) =>
+    `id,fen,moves,rating\n${rows.map((r) => r.join(",")).join("\n")}\n`;
+
+  const files: Record<string, string> = {
+    "pack.toml": `id = "chess"
+name = "Chess"
+track = "chess"
+
+[[skills]]
+id = "chess.back-rank"
+name = "Back-rank tactics"
+
+[[skills]]
+id = "chess.queen-mates"
+name = "Queen mates"
+
+[[tracks]]
+id = "chess"
+name = "Chess"
+summary = "Tactics, endgames and games"
+icon = "puzzle"
+`,
+    "chess-evaluations.json": JSON.stringify(
+      { engine: "FakeChessEngine", depth: 14, positions: evalPositions },
+      null,
+      2,
+    ),
+    "items/lessons/back-rank-basics.md": `+++
+kind = "lesson"
+title = "Back-rank basics"
+skills = ["chess.back-rank"]
+
+[[sources]]
+title = "Chess tactics notes"
+url = "https://example.com/back-rank"
+
+[[checks]]
+segment = 1
+prompt = "Deliver back-rank checkmate with the rook."
+fen = "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1"
+play = ["Re8#"]
+goal = "best"
+explanation = "Re8# is checkmate because the pawns trap the king on g8."
+
+[[checks]]
+segment = 2
+prompt = "Find the winning checkmate on the d-file."
+fen = "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"
+play = ["Rd8#"]
+goal = "best"
+explanation = "Rd8# delivers the same back-rank checkmate."
++++
+Spot when a king is boxed in behind its own pawns.
+
+## The trapped king
+
+When a castled king has no escape square on the seventh rank, a rook reaching the eighth rank ends the game.
+
+\`\`\`chess
+fen = "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1"
+moves = ["Re8#"]
+arrows = ["e1e8"]
+squares = ["g8"]
+caption = "The rook delivers checkmate on e8."
+\`\`\`
+
+## Open files
+
+Keep an eye on any open file leading straight to the back rank.
+`,
+    "items/01-line-right.md": `+++
+kind = "chess"
+title = "Back-rank mate on the e-file"
+skills = ["chess.back-rank"]
+fen = "5k2/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1"
+setup = "Kg8"
+moves = ["Re8#"]
+goal = "best"
++++
+Black's king just stepped back to g8. Find the fastest win for White.
+
+## Explanation
+
+\`Re8#\` delivers immediate checkmate on the back rank.
+
+## Hint
+
+Look all the way down the open e-file.
+`,
+    "items/02-line-punish.md": `+++
+kind = "chess"
+title = "Back-rank mate on the d-file"
+skills = ["chess.back-rank"]
+fen = "6k1/5ppp/8/8/8/8/5PPP/3R2K1 w - - 0 1"
+moves = ["Rd8#"]
+goal = "best"
++++
+White to move. Deliver mate in one.
+
+## Explanation
+
+\`Rd8#\` is checkmate because Black's pawns block every escape square.
+`,
+    "items/03-line-keyboard.md": `+++
+kind = "chess"
+title = "Back-rank mate on the c-file"
+skills = ["chess.back-rank"]
+fen = "6k1/5ppp/8/8/8/8/5PPP/2R3K1 w - - 0 1"
+moves = ["Rc8#"]
+goal = "best"
++++
+White to move on the c-file.
+
+## Explanation
+
+\`Rc8#\` ends the game immediately.
+`,
+    "items/04-choice-q.md": `+++
+kind = "chess"
+title = "Name the motif"
+skills = ["chess.back-rank"]
+fen = "6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1"
+choices = ["Back-rank checkmate", "Stalemate", "Perpetual check"]
+answer = 1
++++
+What tactical motif does \`Re8#\` illustrate here?
+
+## Explanation
+
+Black's own pawns on f7, g7 and h7 trap the king on the back rank.
+`,
+    "items/05-pool-a/positions.csv": csvOf(poolARows),
+    "items/05-pool-a/item.md": `+++
+kind = "chess"
+title = "Back-rank rook pool"
+skills = ["chess.back-rank"]
+pool = "positions.csv"
++++
+Find the back-rank mate with the rook.
+
+## Explanation
+
+Use the open e-file to deliver checkmate on the eighth rank.
+`,
+    "items/06-pool-b/positions.csv": csvOf(poolBRows),
+    "items/06-pool-b/item.md": `+++
+kind = "chess"
+title = "Queen mate pool"
+skills = ["chess.queen-mates"]
+pool = "positions.csv"
++++
+Find the back-rank mate with the queen.
+
+## Explanation
+
+The queen controls the entire back rank when the king is trapped.
+`,
+    "items/mix.md": `+++
+kind = "chess-mix"
+title = "Mixed tactics"
+skills = ["chess.back-rank", "chess.queen-mates"]
++++
+Unlabelled tactics drawn from your pools.
+`,
+    "items/play-win.md": `+++
+kind = "chess-play"
+title = "Doubled rooks on the e-file"
+skills = ["chess.back-rank"]
+fen = "r5k1/5ppp/8/8/8/8/4RPPP/4R1K1 w - - 0 1"
+side = "white"
+aim = "win"
+strength = 1200
+moves = 5
++++
+Convert your doubled rooks into checkmate against the engine.
+
+## Explanation
+
+\`1. Re8+\` deflects or removes Black's defending rook on a8, and \`2. Rxe8#\` delivers checkmate.
+
+## Hint
+
+Both rooks point straight at e8.
+`,
+  };
+
+  for (const [path, text] of Object.entries(files)) {
+    const file = join(packDir, path);
     mkdirSync(join(file, ".."), { recursive: true });
     writeFileSync(file, text);
   }

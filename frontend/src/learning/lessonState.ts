@@ -2,9 +2,10 @@
 
 import type { Marked } from "../grading/types";
 import {
+  type CheckAnswer,
   checkedSegments,
   clampKnowCheck,
-  isChoiceCheck,
+  isCheckAnswerRight,
   type KnowCheck,
   lessonStartAfterMiss,
   startKnowCheck,
@@ -22,8 +23,8 @@ export interface LessonProgress {
   stage: LessonStage;
   /** For each guess (by index): chosen choice index, or null for "Not sure". */
   guesses: Record<number, number | null>;
-  /** For each segment (by index) with a check: chosen choice index once answered. */
-  checks: Record<number, number>;
+  /** For each segment (by index) with a check: chosen choice index or move-check outcome once answered. */
+  checks: Record<number, CheckAnswer>;
   /** Highest segment index reached, so earlier segments can be revisited. */
   reachedSegment: number;
   /** The learner's draft or submitted explanation text. */
@@ -150,11 +151,11 @@ export function answerGuess(
   };
 }
 
-/** Records the learner's choice on a segment's check (once only). */
+/** Records the learner's choice or move outcome on a segment's check (once only). */
 export function answerSegmentCheck(
   progress: LessonProgress,
   segmentIndex: number,
-  choice: number,
+  choice: CheckAnswer,
 ): LessonProgress {
   if (progress.checks[segmentIndex] !== undefined) return progress;
   return {
@@ -237,7 +238,7 @@ export function lessonAfterKnowCheck(lesson: DeckLesson, progress: LessonProgres
     if (checks[segment] !== undefined) continue;
     const answer = check.answers[segment];
     const segCheck = lesson.segments[segment]?.check;
-    if (answer !== undefined && isChoiceCheck(segCheck) && answer === segCheck.answer) {
+    if (answer !== undefined && isCheckAnswerRight(segCheck, answer)) {
       checks[segment] = answer;
     }
   }

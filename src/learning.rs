@@ -191,12 +191,15 @@ pub struct DeckChessPlay {
     pub key: String,
     pub track: TrackId,
     pub title: String,
+    pub prompt: String,
     pub minutes: u32,
     pub fen: String,
     pub side: workshop_chess::Color,
     pub aim: workshop_pack::PlayAim,
     pub strength: workshop_chess::Strength,
     pub moves: u32,
+    pub explanation: String,
+    pub hint: Option<String>,
     pub done: bool,
 }
 
@@ -689,12 +692,15 @@ impl Learning {
                     key: short.key.clone(),
                     track: short.item.track.clone(),
                     title: short.item.label(),
+                    prompt: short.item.prompt.clone(),
                     minutes: short.item.minutes,
                     fen: play.fen.clone(),
                     side: play.side,
                     aim: play.aim,
                     strength: play.strength,
                     moves: play.moves,
+                    explanation: play.explanation.clone(),
+                    hint: play.hint.clone(),
                     done: counts.get(&short.key).is_some_and(|&n| n > 0),
                 })
             })

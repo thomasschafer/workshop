@@ -474,8 +474,93 @@ for raw in sys.stdin:
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         };
         assert_eq!(status2["job"]["status"], "done");
+        assert_eq!(status2["job"]["games_analysed"], 0);
+        assert_eq!(status2["job"]["games_skipped"], 1);
         assert_eq!(status2["job"]["moments_added"], 0);
         assert_eq!(status2["moments"], 1);
+
+        // 2b. Importing a PGN without the named player fails with 400 naming the players found,
+        // and leaves seen games untouched.
+        let wrong_player_req = Request::post("/api/chess/games/import")
+            .header(header::COOKIE, "workshop_token=secret")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({ "pgn": sample_pgn, "player": "Nobody" }).to_string(),
+            ))
+            .unwrap();
+        let wrong_player_resp = send(&app, wrong_player_req).await;
+        assert_eq!(wrong_player_resp.status(), StatusCode::BAD_REQUEST);
+        let wrong_err = json(wrong_player_resp).await;
+        let err_msg = wrong_err["error"].as_str().unwrap();
+        assert!(err_msg.contains("LearnerOne"), "{err_msg}");
+        assert!(err_msg.contains("OpponentTwo"), "{err_msg}");
+
+        // 2c. Importing a PGN with one matching game and one other-player game skips the other
+        // game without marking it seen, so a later import for that other player analyses it.
+        let mixed_pgn = r#"[Event "Game A"]
+[Site "https://example.test/game-a"]
+[White "LearnerOne"]
+[Black "OpponentTwo"]
+[Result "1-0"]
+
+1. e4 e5 2. Nf3 Nc6 1-0
+
+[Event "Game B"]
+[Site "https://example.test/game-b"]
+[White "OtherPlayer"]
+[Black "ThirdPlayer"]
+[Result "1-0"]
+
+1. d4 d5 2. c4 e6 1-0
+"#;
+        let mixed_req = Request::post("/api/chess/games/import")
+            .header(header::COOKIE, "workshop_token=secret")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({ "pgn": mixed_pgn, "player": "LearnerOne" }).to_string(),
+            ))
+            .unwrap();
+        assert_eq!(send(&app, mixed_req).await.status(), StatusCode::OK);
+        let status_mixed = loop {
+            let get_req = Request::get("/api/chess/games")
+                .header(header::COOKIE, "workshop_token=secret")
+                .body(Body::empty())
+                .unwrap();
+            let s = json(send(&app, get_req).await).await;
+            if s["job"]["status"] != "running" {
+                break s;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        };
+        assert_eq!(status_mixed["job"]["status"], "done", "{status_mixed}");
+        assert_eq!(status_mixed["job"]["games_analysed"], 1);
+        assert_eq!(status_mixed["job"]["games_skipped"], 1);
+        assert_eq!(status_mixed["games_seen"], 2);
+
+        // Now import the same PGN as `OtherPlayer`: Game B was not marked seen, so it is analysed.
+        let other_req = Request::post("/api/chess/games/import")
+            .header(header::COOKIE, "workshop_token=secret")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(
+                serde_json::json!({ "pgn": mixed_pgn, "player": "OtherPlayer" }).to_string(),
+            ))
+            .unwrap();
+        assert_eq!(send(&app, other_req).await.status(), StatusCode::OK);
+        let status_other = loop {
+            let get_req = Request::get("/api/chess/games")
+                .header(header::COOKIE, "workshop_token=secret")
+                .body(Body::empty())
+                .unwrap();
+            let s = json(send(&app, get_req).await).await;
+            if s["job"]["status"] != "running" {
+                break s;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        };
+        assert_eq!(status_other["job"]["status"], "done", "{status_other}");
+        assert_eq!(status_other["job"]["games_analysed"], 1);
+        assert_eq!(status_other["job"]["games_skipped"], 1);
+        assert_eq!(status_other["games_seen"], 3);
 
         // 3. Second Lichess fetch passes `since=...`.
         let req2 = Request::post("/api/chess/games/lichess")

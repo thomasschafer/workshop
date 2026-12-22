@@ -116,12 +116,15 @@ export interface DeckChessPlay {
   key: string;
   track: TrackId;
   title: string;
+  prompt: string;
   minutes: number;
   fen: string;
   side: "white" | "black";
   aim: "win" | "draw" | "sound";
   strength: number | "full";
   moves: number;
+  explanation: string;
+  hint: string | null;
   done: boolean;
 }
 

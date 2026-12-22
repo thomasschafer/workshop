@@ -11,6 +11,25 @@ export function isChoiceCheck(
   return check != null && "choices" in check;
 }
 
+export function isMoveCheck(
+  check: DeckLessonCheck | null | undefined,
+): check is Extract<DeckLessonCheck, { play: string[] }> {
+  return check != null && "play" in check;
+}
+
+/** Answer to a segment check: choice index for multiple-choice checks, or "right" / "wrong" for move checks. */
+export type CheckAnswer = number | "right" | "wrong";
+
+/** Whether `answer` is right for `check`. */
+export function isCheckAnswerRight(
+  check: DeckLessonCheck | null | undefined,
+  answer: CheckAnswer | undefined,
+): boolean {
+  if (answer === undefined || !check) return false;
+  if (isChoiceCheck(check)) return answer === check.answer;
+  return answer === "right";
+}
+
 /**
  * The lowest grader score that passes the explain step. It's the score at which the grader's
  * mark of other work counts as Good for scheduling (`Marked::rating` in src/grader.rs): an
@@ -27,21 +46,21 @@ export type KnowCheckStage =
 
 export interface KnowCheck {
   stage: KnowCheckStage;
-  /** For each segment (by index) whose check has been answered, the chosen choice. */
-  answers: Record<number, number>;
+  /** For each segment (by index) whose check has been answered, the chosen choice or move outcome. */
+  answers: Record<number, CheckAnswer>;
   /** The learner's draft or submitted explanation. */
   explainText: string;
   /** The grader's mark of the explanation, once marked. */
   marked: Marked | null;
 }
 
-/** The indices of the lesson's segments that have a choice check, in order. */
+/** The indices of the lesson's segments that have a check (choice or move), in order. */
 export function checkedSegments(lesson: DeckLesson): number[] {
-  return lesson.segments.flatMap((segment, index) => (isChoiceCheck(segment.check) ? [index] : []));
+  return lesson.segments.flatMap((segment, index) => (segment.check !== null ? [index] : []));
 }
 
 export function offersKnowCheck(lesson: DeckLesson): boolean {
-  return lesson.explain !== null && checkedSegments(lesson).length >= KNOW_CHECK_MIN_CHECKS;
+  return checkedSegments(lesson).length >= KNOW_CHECK_MIN_CHECKS;
 }
 
 export function startKnowCheck(lesson: DeckLesson): KnowCheck {
@@ -55,33 +74,33 @@ export function startKnowCheck(lesson: DeckLesson): KnowCheck {
 export function missedSegments(lesson: DeckLesson, check: KnowCheck): number[] {
   return checkedSegments(lesson).filter((segment) => {
     const segCheck = lesson.segments[segment]?.check;
-    if (!isChoiceCheck(segCheck)) return false;
     const answer = check.answers[segment];
-    return answer !== undefined && answer !== segCheck.answer;
+    return answer !== undefined && !isCheckAnswerRight(segCheck, answer);
   });
 }
 
-/** Whether every check was answered right and the explanation marked as sound. */
+/** Whether every check was answered right and (when the lesson has one) the explanation marked as sound. */
 export function knowCheckPassed(
   lesson: DeckLesson,
-  answers: Record<number, number>,
+  answers: Record<number, CheckAnswer>,
   marked: Marked | null,
 ): boolean {
   const segments = checkedSegments(lesson);
   const allRight = segments.every((segment) => {
     const segCheck = lesson.segments[segment]?.check;
-    return isChoiceCheck(segCheck) && answers[segment] === segCheck.answer;
+    return isCheckAnswerRight(segCheck, answers[segment]);
   });
-  return (
-    segments.length >= KNOW_CHECK_MIN_CHECKS &&
-    allRight &&
-    marked !== null &&
-    marked.score >= KNOW_CHECK_PASS_SCORE
-  );
+  if (segments.length < KNOW_CHECK_MIN_CHECKS || !allRight) return false;
+  if (lesson.explain === null) return true;
+  return marked !== null && marked.score >= KNOW_CHECK_PASS_SCORE;
 }
 
 /** Records the answer to the check being asked, once only. */
-export function answerKnowCheck(lesson: DeckLesson, check: KnowCheck, choice: number): KnowCheck {
+export function answerKnowCheck(
+  lesson: DeckLesson,
+  check: KnowCheck,
+  choice: CheckAnswer,
+): KnowCheck {
   if (check.stage.kind !== "check") return check;
   const segment = checkedSegments(lesson)[check.stage.index];
   if (segment === undefined || check.answers[segment] !== undefined) return check;
@@ -89,9 +108,9 @@ export function answerKnowCheck(lesson: DeckLesson, check: KnowCheck, choice: nu
 }
 
 /**
- * Moves on from an answered check: to the next one, or after the last to the explain step. With
- * a check missed the explanation can't change the outcome, so it goes straight to what was missed
- * rather than asking for one.
+ * Moves on from an answered check: to the next one, or after the last to the explain step (or
+ * straight to passed when the lesson has no explain step). With a check missed the explanation
+ * can't change the outcome, so it goes straight to what was missed rather than asking for one.
  */
 export function advanceKnowCheck(lesson: DeckLesson, check: KnowCheck): KnowCheck {
   if (check.stage.kind !== "check") return check;
@@ -101,7 +120,7 @@ export function advanceKnowCheck(lesson: DeckLesson, check: KnowCheck): KnowChec
   const next = check.stage.index + 1;
   if (next < segments.length) return { ...check, stage: { kind: "check", index: next } };
   if (missedSegments(lesson, check).length > 0) return { ...check, stage: { kind: "missed" } };
-  return { ...check, stage: { kind: "explain" } };
+  return { ...check, stage: { kind: lesson.explain === null ? "passed" : "explain" } };
 }
 
 /** Takes the grader's mark of the explanation, and with it whether the check was passed. */
@@ -123,12 +142,19 @@ export function lessonStartAfterMiss(lesson: DeckLesson, check: KnowCheck): numb
 export function clampKnowCheck(lesson: DeckLesson, saved: KnowCheck | null): KnowCheck | null {
   if (saved === null || !offersKnowCheck(lesson)) return null;
   const segments = checkedSegments(lesson);
-  const answers: Record<number, number> = {};
+  const answers: Record<number, CheckAnswer> = {};
   for (const segment of segments) {
     const answer = saved.answers?.[segment];
     const segCheck = lesson.segments[segment]?.check;
-    const choices = isChoiceCheck(segCheck) ? segCheck.choices.length : 0;
-    if (typeof answer === "number" && answer >= 0 && answer < choices) answers[segment] = answer;
+    if (isChoiceCheck(segCheck)) {
+      if (typeof answer === "number" && answer >= 0 && answer < segCheck.choices.length) {
+        answers[segment] = answer;
+      }
+    } else if (isMoveCheck(segCheck)) {
+      if (answer === "right" || answer === "wrong") {
+        answers[segment] = answer;
+      }
+    }
   }
   let stage = saved.stage;
   if (stage.kind === "check") {
@@ -136,7 +162,11 @@ export function clampKnowCheck(lesson: DeckLesson, saved: KnowCheck | null): Kno
   } else if (stage.kind === "explain" || stage.kind === "passed") {
     // Every check must still be answered for these, or the check starts again where it's short.
     const unanswered = segments.findIndex((segment) => answers[segment] === undefined);
-    if (unanswered !== -1) stage = { kind: "check", index: unanswered };
+    if (unanswered !== -1) {
+      stage = { kind: "check", index: unanswered };
+    } else if (stage.kind === "explain" && lesson.explain === null) {
+      stage = { kind: "passed" };
+    }
   }
   return {
     stage,

@@ -62,10 +62,12 @@ pub enum GamesJobStatus {
     Running {
         games_total: usize,
         games_done: usize,
+        games_skipped: usize,
         moments_added: usize,
     },
     Done {
         games_analysed: usize,
+        games_skipped: usize,
         moments_added: usize,
     },
     Failed {
@@ -173,6 +175,14 @@ impl ChessGames {
                 "no chess games found in the PGN".to_owned(),
             ));
         }
+        if !games
+            .iter()
+            .any(|game| learner_side_in(game, player).is_some())
+        {
+            return Err(GamesError::BadRequest(missing_player_message(
+                player, &games,
+            )));
+        }
         self.start_job(games, player.to_owned(), None, username)
     }
 
@@ -256,6 +266,7 @@ impl ChessGames {
             if games.is_empty() {
                 *guard = GamesJobStatus::Done {
                     games_analysed: 0,
+                    games_skipped: 0,
                     moments_added: 0,
                 };
                 drop(guard);
@@ -264,6 +275,7 @@ impl ChessGames {
             *guard = GamesJobStatus::Running {
                 games_total: games.len(),
                 games_done: 0,
+                games_skipped: 0,
                 moments_added: 0,
             };
         }
@@ -288,9 +300,10 @@ impl ChessGames {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             match outcome {
-                Ok((games_analysed, moments_added)) => {
+                Ok((games_analysed, games_skipped, moments_added)) => {
                     *guard = GamesJobStatus::Done {
                         games_analysed,
+                        games_skipped,
                         moments_added,
                     };
                 }
@@ -395,7 +408,7 @@ async fn run_analysis_job(
     player: &str,
     lichess_user: Option<&str>,
     job: &Arc<Mutex<GamesJobStatus>>,
-) -> Result<(usize, usize)> {
+) -> Result<(usize, usize, usize)> {
     let mut engine = Engine::spawn(engine_path).await?;
     let engine_name = engine.name().to_owned();
     let mut meta = read_meta(data_dir);
@@ -404,6 +417,8 @@ async fn run_analysis_job(
 
     let total = games.len();
     let mut games_done = 0usize;
+    let mut games_analysed = 0usize;
+    let mut games_skipped = 0usize;
     let mut moments_added = 0usize;
     let mut latest_ts = if lichess_user.is_some_and(|u| {
         meta.last_lichess_username
@@ -422,31 +437,63 @@ async fn run_analysis_job(
             latest_ts = Some(latest_ts.map_or(next_since, |prev| prev.max(next_since)));
         }
 
-        if is_standard_game(&game)
-            && !meta.seen_games.contains(&key)
-            && let Some(learner_side) = learner_side_in(&game, player)
-            && let Ok(replayed) = game.replay()
-        {
-            let added = analyse_game_moments(
-                &mut engine,
-                &pack_dir,
-                learning_config,
-                &mut evals,
-                &game,
-                &key,
-                learner_side,
-                &replayed,
-            )
-            .await?;
-            moments_added += added;
+        let mut meta_changed = false;
+        let Some(learner_side) = learner_side_in(&game, player) else {
+            // Never mark a game seen when it wasn't analysed for want of the player.
+            games_skipped += 1;
+            games_done += 1;
+            if let Some(user) = lichess_user {
+                meta.last_lichess_username = Some(user.to_owned());
+                meta.last_lichess_since = latest_ts;
+                write_meta(data_dir, &meta)?;
+            }
+            let mut guard = job
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            *guard = GamesJobStatus::Running {
+                games_total: total,
+                games_done,
+                games_skipped,
+                moments_added,
+            };
+            continue;
+        };
+
+        if is_standard_game(&game) && !meta.seen_games.contains(&key) {
+            if let Ok(replayed) = game.replay() {
+                let added = analyse_game_moments(
+                    &mut engine,
+                    &pack_dir,
+                    learning_config,
+                    &mut evals,
+                    &game,
+                    &key,
+                    learner_side,
+                    &replayed,
+                )
+                .await?;
+                moments_added += added;
+                games_analysed += 1;
+                meta.seen_games.insert(key);
+                meta_changed = true;
+            } else {
+                games_skipped += 1;
+            }
+        } else {
+            games_skipped += 1;
+            if !is_standard_game(&game) && meta.seen_games.insert(key) {
+                meta_changed = true;
+            }
         }
 
-        meta.seen_games.insert(key);
         if let Some(user) = lichess_user {
             meta.last_lichess_username = Some(user.to_owned());
             meta.last_lichess_since = latest_ts;
+            meta_changed = true;
         }
-        write_meta(data_dir, &meta)?;
+        if meta_changed {
+            write_meta(data_dir, &meta)?;
+        }
 
         games_done += 1;
         let mut guard = job
@@ -455,12 +502,13 @@ async fn run_analysis_job(
         *guard = GamesJobStatus::Running {
             games_total: total,
             games_done,
+            games_skipped,
             moments_added,
         };
     }
 
     engine.quit().await;
-    Ok((games_done, moments_added))
+    Ok((games_analysed, games_skipped, moments_added))
 }
 
 struct CandidateMoment {
@@ -787,6 +835,38 @@ fn is_standard_game(game: &PgnGame) -> bool {
     }
 }
 
+const MAX_LISTED_PLAYERS: usize = 5;
+
+fn missing_player_message(player: &str, games: &[PgnGame]) -> String {
+    let mut players: BTreeSet<String> = BTreeSet::new();
+    for game in games {
+        for tag in ["White", "Black"] {
+            if let Some(name) = game.tags.get(tag) {
+                let trimmed = name.trim();
+                if !trimmed.is_empty() && trimmed != "?" {
+                    players.insert(trimmed.to_owned());
+                }
+            }
+        }
+    }
+    if players.is_empty() {
+        return format!("no games in the PGN have player {player:?}");
+    }
+    let listed: Vec<String> = players.iter().take(MAX_LISTED_PLAYERS).cloned().collect();
+    let extra = players.len().saturating_sub(listed.len());
+    if extra > 0 {
+        format!(
+            "no games in the PGN have player {player:?} (players found: {}, and {extra} more)",
+            listed.join(", ")
+        )
+    } else {
+        format!(
+            "no games in the PGN have player {player:?} (players found: {})",
+            listed.join(", ")
+        )
+    }
+}
+
 fn learner_side_in(game: &PgnGame, player: &str) -> Option<Color> {
     if game
         .tags
@@ -917,5 +997,39 @@ mod tests {
         assert!(validate_lichess_username("a").is_err());
         assert!(validate_lichess_username("alice/bob").is_err());
         assert!(validate_lichess_username("alice?max=100").is_err());
+    }
+
+    #[test]
+    fn rejects_pgn_without_named_player_before_starting() {
+        let dir = tempfile::tempdir().unwrap();
+        let games = ChessGames::new(
+            dir.path().to_path_buf(),
+            Some(PathBuf::from("/nonexistent/stockfish")),
+            crate::config::Config::parse("").unwrap().learning,
+        );
+        let pgn = r#"[White "Alice"]
+[Black "Bob"]
+
+1. e4 e5 1-0
+
+[White "Carol"]
+[Black "Dave"]
+
+1. d4 d5 1-0
+
+[White "Eve"]
+[Black "Frank"]
+
+1. c4 c5 1-0
+"#;
+        let err = games.start_pgn_import(pgn, "Mallory", None).unwrap_err();
+        let msg = err.to_string();
+        assert!(matches!(err, GamesError::BadRequest(_)), "{err:?}");
+        assert!(msg.contains("Mallory"), "{msg}");
+        assert!(msg.contains("Alice"), "{msg}");
+        assert!(msg.contains("and 1 more"), "{msg}");
+        let status = games.status(None);
+        assert_eq!(status.games_seen, 0);
+        assert_eq!(status.job, GamesJobStatus::Idle);
     }
 }
