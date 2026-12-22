@@ -111,7 +111,7 @@ test("starts at home, where Advent of Code is a track", async () => {
   await expect(page.getByRole("heading", { name: "Tracks" })).toBeVisible();
   // Advent of Code, then the sample pack's tracks, as no pack is configured.
   const tracks = page.locator(".track");
-  await expect(tracks).toHaveCount(7);
+  await expect(tracks).toHaveCount(8);
   await expect(tracks.first()).toContainText("Advent of Code");
   await expect(tracks.nth(1)).toContainText("Coding");
   await expect(tracks.nth(3)).toContainText("System design");

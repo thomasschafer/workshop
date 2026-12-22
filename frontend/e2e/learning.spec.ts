@@ -134,7 +134,7 @@ test.afterAll(async () => {
 });
 
 test("shows the pack's tracks at home, and continues with something new", async () => {
-  await expect(phone.locator(".track")).toHaveCount(7);
+  await expect(phone.locator(".track")).toHaveCount(8);
   const names = await phone.locator(".track-name").allInnerTexts();
   expect(names).toEqual([
     "Advent of Code",
@@ -144,12 +144,22 @@ test("shows the pack's tracks at home, and continues with something new", async 
     "Mental maths",
     "Review",
     "Estimation",
+    "Chess",
   ]);
   // Each has an icon of its own, the pack's track the one its pack.toml chooses.
   const icons = await phone
     .locator(".track .track-icon")
     .evaluateAll((svgs) => svgs.map((svg) => svg.getAttribute("data-icon")));
-  expect(icons).toEqual(["star", "code", "dice", "network", "sigma", "history", "approximately"]);
+  expect(icons).toEqual([
+    "star",
+    "code",
+    "dice",
+    "network",
+    "sigma",
+    "history",
+    "approximately",
+    "puzzle",
+  ]);
   // Drawn in the theme's accent colour, light or dark, beside the name.
   for (const colorScheme of ["light", "dark"] as const) {
     await phone.emulateMedia({ colorScheme });
@@ -561,7 +571,7 @@ test("works through a design session in stages, asking the coach and answering i
 test("practises offline on a phone, keeping answers across a reload, and syncs them later", async () => {
   await keptOnDevice(phone);
   await goHome();
-  await expect(phone.locator(".track")).toHaveCount(7);
+  await expect(phone.locator(".track")).toHaveCount(8);
 
   await setOffline(context, link, true);
   // Opened afresh with no connection at all, the app still starts, from what the phone kept.
@@ -1251,7 +1261,7 @@ test("runs a timed round with the examiner, carrying on after a reload and a bre
   await expect(toggle).not.toBeChecked();
   // Rounds are long, so they're only offered with a while.
   const rounds = phone.locator(".track", { hasText: "Timed rounds" });
-  await expect(phone.locator(".track")).toHaveCount(7);
+  await expect(phone.locator(".track")).toHaveCount(8);
   await expect(rounds).toHaveCount(0);
   await toggle.tap();
   await expect(rounds).toContainText("Against the clock, with the examiner");

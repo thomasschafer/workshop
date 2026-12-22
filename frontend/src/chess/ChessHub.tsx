@@ -13,7 +13,7 @@ import { dayStart, queue, retired, utcOffset } from "../learning/local";
 import { useLearning } from "../learning/practice";
 import { RetiredList } from "../learning/retired";
 import { learning } from "../learning/sync";
-import type { Deck } from "../learning/types";
+import type { Deck, DeckChessPlay } from "../learning/types";
 import type { TrackId } from "../tracks/types";
 import { chessApi } from "./api";
 import { hasChessBlocks } from "./block";
@@ -53,6 +53,9 @@ export function extractPgnPlayers(pgn: string): string[] {
   }
   return [...names];
 }
+
+/** How many positions to play out are listed before the rest are folded away. */
+const PLAYS_SHOWN = 3;
 
 export function ChessHub({
   deck,
@@ -106,6 +109,23 @@ export function ChessHub({
   if (q.freshWaiting > 0) learnParts.push(`${q.freshWaiting} new tomorrow`);
   const hasLearnWork =
     q.followUps.length > 0 || q.due.length > 0 || q.lesson !== null || q.fresh.length > 0;
+
+  const isPlayDone = (play: DeckChessPlay) =>
+    play.done || state.attempts.some((attempt) => attempt.item === play.key);
+  // The next few to try, in the pack's order, with the rest folded away.
+  const nextPlays = plays.filter((play) => !isPlayDone(play)).slice(0, PLAYS_SHOWN);
+  const otherPlays = plays.filter((play) => !nextPlays.includes(play));
+  const playEntry = (play: DeckChessPlay) => (
+    <li key={play.key}>
+      <button type="button" class="lesson-item" onClick={() => onOpenPlay(play.key)}>
+        <span class="lesson-item-name">{play.title}</span>
+        <span class="lesson-item-detail muted">
+          {isPlayDone(play) ? "✓ Done" : "Not done"} · {aimLabel(play.aim, play.moves)} ·{" "}
+          {strengthLabel(play.strength)} · ~{play.minutes} min
+        </span>
+      </button>
+    </li>
+  );
 
   return (
     <div class="chess-hub">
@@ -212,22 +232,15 @@ export function ChessHub({
         {plays.length === 0 ? (
           <p class="empty">No play-it-out positions in this track yet.</p>
         ) : (
-          <ul class="lesson-list">
-            {plays.map((play) => {
-              const done = play.done || state.attempts.some((attempt) => attempt.item === play.key);
-              return (
-                <li key={play.key}>
-                  <button type="button" class="lesson-item" onClick={() => onOpenPlay(play.key)}>
-                    <span class="lesson-item-name">{play.title}</span>
-                    <span class="lesson-item-detail muted">
-                      {done ? "✓ Done" : "Not done"} · {aimLabel(play.aim, play.moves)} ·{" "}
-                      {strengthLabel(play.strength)} · ~{play.minutes} min
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            <ul class="lesson-list">{nextPlays.map(playEntry)}</ul>
+            {otherPlays.length > 0 ? (
+              <details class="chess-lessons-details">
+                <summary class="muted">More positions ({otherPlays.length})</summary>
+                <ul class="lesson-list">{otherPlays.map(playEntry)}</ul>
+              </details>
+            ) : null}
+          </>
         )}
       </section>
 

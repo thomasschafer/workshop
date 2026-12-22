@@ -64,6 +64,6 @@ To use it on your phone, install [Tailscale](https://tailscale.com) on your comp
 
 Dual-licensed under [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE), at your option.
 
-The track icons in `frontend/src/tracks/icons.tsx` are from [Lucide](https://lucide.dev), under the ISC licence, whose notice is at the top of that file. The chess piece SVGs in `frontend/assets/chess-pieces/` are the `rhosgfx` set by [RhosGFX](https://rhosgfx.itch.io/), taken from [lichess-org/lila](https://github.com/lichess-org/lila) under [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/), as noted at the top of `frontend/src/chess/pieces.ts`. Most of `frontend/src/helix`, the Helix keybindings, is ported from [Helix](https://github.com/helix-editor/helix); the ported files are under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/), as Helix is, and each says so at its top.
+The track icons in `frontend/src/tracks/icons.tsx` are from [Lucide](https://lucide.dev), under the ISC licence, whose notice is at the top of that file. The chess pieces in `frontend/assets/chess-pieces/` are [Chessnut](https://github.com/LexLuengas/chessnut-pieces), copyright 2015 Alexis Luengas, under the Apache License 2.0. Most of `frontend/src/helix`, the Helix keybindings, is ported from [Helix](https://github.com/helix-editor/helix); the ported files are under the [Mozilla Public License 2.0](https://mozilla.org/MPL/2.0/), as Helix is, and each says so at its top.
 
 Workshop is unofficial and isn't affiliated with Advent of Code.

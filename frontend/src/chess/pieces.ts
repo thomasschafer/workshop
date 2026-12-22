@@ -1,7 +1,6 @@
-// The chess piece SVGs in ../../assets/chess-pieces/ are the `rhosgfx` set by RhosGFX
-// (https://rhosgfx.itch.io/), taken from lichess-org/lila (`public/piece/rhosgfx`), under
-// CC0 1.0 Universal (https://creativecommons.org/publicdomain/zero/1.0/), with the black pieces
-// recoloured from orange to slate.
+// The chess piece SVGs in ../../assets/chess-pieces/ are Chessnut, copyright 2015 Alexis Luengas
+// (https://github.com/LexLuengas/chessnut-pieces), under the Apache License 2.0, whose text is
+// beside them.
 
 import bB from "../../assets/chess-pieces/bB.svg";
 import bK from "../../assets/chess-pieces/bK.svg";
