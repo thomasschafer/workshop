@@ -38,9 +38,41 @@ use std::path::Path;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use workshop_pack::{Content, Item, Pack, Programs, Verdict};
+use workshop_pack::{ChessShape, Content, EVALUATIONS_FILE, Item, Pack, Programs, Verdict};
 
 use crate::staging::Files;
+
+/// Analyses chess positions on the author's copy, since the writer has no engine of its own.
+pub trait ChessAnalyser: Sync {
+    /// Whether a UCI engine is available on this machine.
+    fn available(&self) -> bool;
+
+    /// Analyses every position in `positions` missing from `copy/chess-evaluations.json`,
+    /// writes the updated file in `copy`, and returns the evaluations now in `copy`.
+    fn analyse<'a>(
+        &'a self,
+        copy: &'a Path,
+        positions: &'a BTreeMap<String, workshop_chess::Position>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<workshop_chess::Evaluations>> + Send + 'a>>;
+}
+
+/// Stand-in analyser for machines or tests without a chess engine.
+pub struct NoChessEngine;
+
+impl ChessAnalyser for NoChessEngine {
+    fn available(&self) -> bool {
+        false
+    }
+
+    fn analyse<'a>(
+        &'a self,
+        _copy: &'a Path,
+        _positions: &'a BTreeMap<String, workshop_chess::Position>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<workshop_chess::Evaluations>> + Send + 'a>>
+    {
+        Box::pin(async { bail!("no chess engine is installed") })
+    }
+}
 
 /// The fewest new short items a lesson bundle must have to be accepted.
 pub const MIN_LESSON_ITEMS: usize = 3;
@@ -197,6 +229,10 @@ pub struct Written {
     /// For a queued lesson, existing items to link to it when it's approved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked: Vec<Linked>,
+    /// Pre-computed chess evaluations for this queued item (and its lesson children), to merge
+    /// into `chess-evaluations.json` when approved.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chess_evaluations: Option<workshop_chess::Evaluations>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -290,6 +326,10 @@ pub struct Report {
     pub questions: Vec<AskedQuestion>,
     /// Files the writer changed that it may not have, which were put back.
     pub put_back: Vec<String>,
+    /// Evaluations for accepted chess items (and lessons with move checks), to merge into the
+    /// pack's `chess-evaluations.json` in the same commit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chess_evaluations: Option<workshop_chess::Evaluations>,
 }
 
 #[derive(Deserialize, Default)]
@@ -356,12 +396,15 @@ fn json_in<T: for<'de> Deserialize<'de>>(reply: &str) -> Result<T> {
 }
 
 /// Runs the author on the pack in `pack_dir`, in `work_dir`, an empty directory of its own.
-/// `programs` runs items' checks, and `ask` is told each question for the learner as it's asked.
+/// `programs` runs items' checks, `chess` analyses chess positions on the copy, and `ask` is told
+/// each question for the learner as it's asked.
+#[allow(clippy::too_many_arguments)]
 pub async fn run<M: Models>(
     pack_dir: &Path,
     work_dir: &Path,
     models: &M,
     programs: &dyn Programs,
+    chess: &dyn ChessAnalyser,
     brief: &Brief,
     limits: Limits,
     ask: &(dyn Fn(&AskedQuestion) + Sync),
@@ -370,6 +413,7 @@ pub async fn run<M: Models>(
         bail!("the author's max_items is 0, so there's nothing for it to write");
     }
     let original = staging::read(pack_dir)?;
+    let mut baseline = original.clone();
     let pack = Pack::from_files(original.clone())?;
     let copy = work_dir.join("pack");
     if copy.exists() {
@@ -398,20 +442,20 @@ pub async fn run<M: Models>(
         .collect();
 
     let now_after_write = staging::read(&copy)?;
-    let initial_lessons = staging::new_lesson_ids(&original, &now_after_write);
-    let changes = staging::police_with_links(&original, Some(&pack), &copy, &initial_lessons)?;
+    let initial_lessons = staging::new_lesson_ids(&baseline, &now_after_write);
+    let changes = staging::police_with_links(&baseline, Some(&pack), &copy, &initial_lessons)?;
     report.put_back.extend(changes.put_back);
     let mut drafts_removed = changes.drafts_removed;
 
-    let candidates = new_items(&original, &copy)?;
-    // Labs are carried out on the learner's own machine, so neither the checks nor the reviewer
-    // can show one is right: the author doesn't write them yet.
+    let candidates = new_items(&baseline, &copy)?;
+    // Drop kinds the author doesn't write: labs, chess-play, chess-mix and chess pools.
     let mut candidates_kept = Vec::with_capacity(candidates.len());
     for mut candidate in candidates {
-        if load_item(&copy, &candidate.path).is_ok_and(|item| item.kind == workshop_pack::Kind::Lab)
+        if let Ok(loaded) = load_item(&copy, &candidate.path)
+            && let Some(reason) = disallowed_kind_reason(&loaded)
         {
             remove_item(&copy, &candidate)?;
-            candidate.reason = Some("the author doesn't write labs".to_owned());
+            candidate.reason = Some(reason.to_owned());
             report.dropped.push(candidate);
         } else {
             candidates_kept.push(candidate);
@@ -455,7 +499,7 @@ pub async fn run<M: Models>(
                     report.dropped.push(child);
                 }
                 restore_links_for(
-                    &original,
+                    &baseline,
                     &pack,
                     &copy,
                     &lesson_id,
@@ -468,15 +512,29 @@ pub async fn run<M: Models>(
     let mut active_lessons = unit_lesson_ids(&units);
 
     // Every item (and every linked existing item) must pass its check; the writer can fix those
-    // that don't, a few times.
-    let mut failing =
-        check_units_and_links(&copy, &original, &pack, &units, &active_lessons, programs).await?;
+    // that don't, a few times. Before each check, Workshop runs chess engine analysis on the copy
+    // for any chess items or move checks written in this run.
+    let mut failing = check_units_and_links(
+        &copy,
+        &mut baseline,
+        &pack,
+        &units,
+        &active_lessons,
+        programs,
+        chess,
+    )
+    .await?;
     for _ in 0..limits.fix_rounds {
-        if failing.is_empty() {
+        let fixable: BTreeMap<String, String> = failing
+            .iter()
+            .filter(|(_, why)| !why.starts_with(NO_ENGINE_PREFIX))
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect();
+        if fixable.is_empty() {
             break;
         }
-        models.write(&copy, &fix_prompt(&failing)).await?;
-        let changes = staging::police_with_links(&original, Some(&pack), &copy, &active_lessons)?;
+        models.write(&copy, &fix_prompt(&fixable)).await?;
+        let changes = staging::police_with_links(&baseline, Some(&pack), &copy, &active_lessons)?;
         report.put_back.extend(changes.put_back);
         drafts_removed.extend(changes.drafts_removed);
         // Only the items there already: a new one now would skip the cap.
@@ -490,14 +548,22 @@ pub async fn run<M: Models>(
         }
         units = refresh_units(&copy, units)?;
         active_lessons = unit_lesson_ids(&units);
-        failing = check_units_and_links(&copy, &original, &pack, &units, &active_lessons, programs)
-            .await?;
+        failing = check_units_and_links(
+            &copy,
+            &mut baseline,
+            &pack,
+            &units,
+            &active_lessons,
+            programs,
+            chess,
+        )
+        .await?;
     }
 
     // Any existing item link that still fails its check (such as an out-of-range segment) is put back.
-    for link in current_links(&original, &pack, &copy, &active_lessons)? {
+    for link in current_links(&baseline, &pack, &copy, &active_lessons)? {
         if failing.contains_key(&link.path) {
-            staging::write(&copy, &link.path, &original[&link.path])?;
+            staging::write(&copy, &link.path, &baseline[&link.path])?;
             report.put_back.push(link.path);
         }
     }
@@ -530,7 +596,7 @@ pub async fn run<M: Models>(
                         report.dropped.push(child);
                     }
                     restore_links_for(
-                        &original,
+                        &baseline,
                         &pack,
                         &copy,
                         &lesson_id,
@@ -563,7 +629,7 @@ pub async fn run<M: Models>(
                         report.dropped.push(child);
                     }
                     restore_links_for(
-                        &original,
+                        &baseline,
                         &pack,
                         &copy,
                         &lesson_id,
@@ -596,12 +662,13 @@ pub async fn run<M: Models>(
                 attach_draft(&mut item);
                 match review_item(
                     &copy,
-                    &original,
+                    &mut baseline,
                     &pack,
                     &review_lessons,
                     &mut item,
                     models,
                     programs,
+                    chess,
                     limits,
                     &mut report,
                 )
@@ -609,6 +676,8 @@ pub async fn run<M: Models>(
                 {
                     Outcome::Agreed => report.accepted.push(item),
                     Outcome::Disagreed(reason) => {
+                        item.chess_evaluations =
+                            extract_evaluations_for(&copy, std::slice::from_ref(&item))?;
                         remove_item(&copy, &item)?;
                         item.reason = Some(reason);
                         report.queued.push(item);
@@ -627,12 +696,13 @@ pub async fn run<M: Models>(
                 }
                 let lesson_outcome = audit_lesson(
                     &copy,
-                    &original,
+                    &mut baseline,
                     &pack,
                     &review_lessons,
                     &mut bundle,
                     models,
                     programs,
+                    chess,
                     limits,
                     &mut report,
                 )
@@ -647,7 +717,7 @@ pub async fn run<M: Models>(
                         report.dropped.push(child);
                     }
                     restore_links_for(
-                        &original,
+                        &baseline,
                         &pack,
                         &copy,
                         &lesson_id,
@@ -662,7 +732,7 @@ pub async fn run<M: Models>(
                 // Re-check linked existing items in case revising the lesson changed its segments.
                 let bundle_links = valid_links_for(
                     &copy,
-                    &original,
+                    &baseline,
                     &pack,
                     &lesson_id,
                     programs,
@@ -676,12 +746,13 @@ pub async fn run<M: Models>(
                 for mut child in bundle.items {
                     match review_item(
                         &copy,
-                        &original,
+                        &mut baseline,
                         &pack,
                         &review_lessons,
                         &mut child,
                         models,
                         programs,
+                        chess,
                         limits,
                         &mut report,
                     )
@@ -689,6 +760,8 @@ pub async fn run<M: Models>(
                     {
                         Outcome::Agreed => agreed_items.push(child),
                         Outcome::Disagreed(reason) => {
+                            child.chess_evaluations =
+                                extract_evaluations_for(&copy, std::slice::from_ref(&child))?;
                             child.reason = Some(reason);
                             disagreed_items.push(child);
                         }
@@ -714,7 +787,7 @@ pub async fn run<M: Models>(
                         report.dropped.push(child);
                     }
                     restore_links_for(
-                        &original,
+                        &baseline,
                         &pack,
                         &copy,
                         &lesson_id,
@@ -737,11 +810,16 @@ pub async fn run<M: Models>(
                     Outcome::Agreed => {
                         // Fewer than MIN_LESSON_ITEMS items were agreed on without the disputed
                         // ones, so hold the lesson and its items together for approval.
+                        let mut all_for_eval = vec![bundle.lesson.clone()];
+                        all_for_eval.extend(agreed_items.iter().cloned());
+                        all_for_eval.extend(disagreed_items.iter().cloned());
+                        bundle.lesson.chess_evaluations =
+                            extract_evaluations_for(&copy, &all_for_eval)?;
                         remove_item(&copy, &bundle.lesson)?;
                         for child in agreed_items.iter().chain(disagreed_items.iter()) {
                             remove_item(&copy, child)?;
                         }
-                        restore_links_for(&original, &pack, &copy, &lesson_id, None)?;
+                        restore_links_for(&baseline, &pack, &copy, &lesson_id, None)?;
                         review_lessons.remove(&lesson_id);
                         bundle.lesson.reason = Some(format!(
                             "fewer than {MIN_LESSON_ITEMS} of its items were agreed on without items the reviewer objects to"
@@ -753,11 +831,16 @@ pub async fn run<M: Models>(
                     }
                     Outcome::Disagreed(reason) => {
                         // Lesson waiting for approval holds its items and links.
+                        let mut all_for_eval = vec![bundle.lesson.clone()];
+                        all_for_eval.extend(agreed_items.iter().cloned());
+                        all_for_eval.extend(disagreed_items.iter().cloned());
+                        bundle.lesson.chess_evaluations =
+                            extract_evaluations_for(&copy, &all_for_eval)?;
                         remove_item(&copy, &bundle.lesson)?;
                         for child in agreed_items.iter().chain(disagreed_items.iter()) {
                             remove_item(&copy, child)?;
                         }
-                        restore_links_for(&original, &pack, &copy, &lesson_id, None)?;
+                        restore_links_for(&baseline, &pack, &copy, &lesson_id, None)?;
                         review_lessons.remove(&lesson_id);
                         bundle.lesson.reason = Some(reason);
                         bundle.lesson.items =
@@ -770,7 +853,22 @@ pub async fn run<M: Models>(
             }
         }
     }
+    report.chess_evaluations = extract_evaluations_for(&copy, &report.accepted)?;
     Ok(report)
+}
+
+const NO_ENGINE_PREFIX: &str = "it couldn't be checked here, as no chess engine";
+
+fn disallowed_kind_reason(item: &Item) -> Option<&'static str> {
+    match &item.content {
+        Content::Lab(_) => Some("the author doesn't write labs"),
+        Content::ChessPlay(_) => Some("the author doesn't write chess-play items"),
+        Content::ChessMix => Some("the author doesn't write chess-mix items"),
+        Content::Chess(chess) if matches!(chess.shape, ChessShape::Pool(_)) => {
+            Some("the author doesn't write chess pools")
+        }
+        _ => None,
+    }
 }
 
 enum Outcome {
@@ -976,18 +1074,121 @@ async fn valid_links_for(
 
 async fn check_units_and_links(
     copy: &Path,
-    original: &Files,
+    baseline: &mut Files,
     original_pack: &Pack,
     units: &[Unit],
     allowed_lessons: &BTreeSet<String>,
     programs: &dyn Programs,
+    chess: &dyn ChessAnalyser,
 ) -> Result<BTreeMap<String, String>> {
     let items: Vec<&Written> = flatten_units(units);
-    let link_paths: Vec<String> = current_links(original, original_pack, copy, allowed_lessons)?
+    let link_paths: Vec<String> = current_links(baseline, original_pack, copy, allowed_lessons)?
         .into_iter()
         .map(|l| l.path)
         .collect();
-    failures_on_paths(copy, &items, &link_paths, programs).await
+    let skipped = analyse_copy_for_items(copy, baseline, &items, chess).await?;
+    let mut failing = failures_on_paths(copy, &items, &link_paths, programs).await?;
+    for (path, why) in skipped {
+        failing.insert(path, why);
+    }
+    Ok(failing)
+}
+
+/// Runs chess engine analysis on `copy` for any chess positions needed by `items`. When no chess
+/// engine is available, returns `(item_path, reason)` entries for chess items and lessons with
+/// move checks so they are left out as unable to be checked here.
+async fn analyse_copy_for_items(
+    copy: &Path,
+    baseline: &mut Files,
+    items: &[&Written],
+    chess: &dyn ChessAnalyser,
+) -> Result<BTreeMap<String, String>> {
+    let mut skipped = BTreeMap::new();
+    let now = staging::read(copy)?;
+    let pack = Pack::from_files(now)?;
+    let paths: BTreeSet<&str> = items.iter().map(|i| i.path.as_str()).collect();
+    let mut needed: BTreeMap<String, workshop_chess::Position> = BTreeMap::new();
+
+    for item in &pack.items {
+        if !paths.contains(item.path.as_str()) {
+            continue;
+        }
+        let item_positions = match &item.content {
+            Content::Chess(c) => Some(c.learner_positions()),
+            Content::Lesson(lesson) => {
+                let positions = lesson.move_check_positions();
+                (!positions.is_empty()).then_some(positions)
+            }
+            _ => None,
+        };
+        if let Some(positions) = item_positions {
+            if !chess.available() {
+                skipped.insert(
+                    item.path.clone(),
+                    format!("{NO_ENGINE_PREFIX} is installed"),
+                );
+                continue;
+            }
+            for pos in positions {
+                needed.entry(pos.key()).or_insert(pos);
+            }
+        }
+    }
+
+    if !needed.is_empty() && chess.available() {
+        chess.analyse(copy, &needed).await?;
+        let eval_path = copy.join(EVALUATIONS_FILE);
+        if eval_path.is_file() {
+            baseline.insert(EVALUATIONS_FILE.to_owned(), std::fs::read(&eval_path)?);
+        }
+    }
+
+    Ok(skipped)
+}
+
+/// Extracts only the `chess-evaluations.json` entries required by `items` in `copy`, if any.
+fn extract_evaluations_for(
+    copy: &Path,
+    items: &[Written],
+) -> Result<Option<workshop_chess::Evaluations>> {
+    if items.is_empty() {
+        return Ok(None);
+    }
+    let now = staging::read(copy)?;
+    let pack = Pack::from_files(now)?;
+    let Some(evals) = pack.chess_evaluations else {
+        return Ok(None);
+    };
+    let paths: BTreeSet<&str> = items.iter().map(|i| i.path.as_str()).collect();
+    let mut needed_keys: BTreeSet<String> = BTreeSet::new();
+    for item in &pack.items {
+        if !paths.contains(item.path.as_str()) {
+            continue;
+        }
+        match &item.content {
+            Content::Chess(c) => {
+                for pos in c.learner_positions() {
+                    needed_keys.insert(pos.key());
+                }
+            }
+            Content::Lesson(lesson) => {
+                for pos in lesson.move_check_positions() {
+                    needed_keys.insert(pos.key());
+                }
+            }
+            _ => {}
+        }
+    }
+    if needed_keys.is_empty() {
+        return Ok(None);
+    }
+    let mut out = workshop_chess::Evaluations::new(evals.engine, evals.depth);
+    for key in needed_keys {
+        if let Some(pos_eval) = evals.positions.get(&key) {
+            out.positions.insert(key, pos_eval.clone());
+        }
+    }
+    Ok((!out.positions.is_empty()).then_some(out))
 }
 
 /// Has the reviewer solve a practice item blind and review it, and the writer and reviewer
@@ -995,12 +1196,13 @@ async fn check_units_and_links(
 #[allow(clippy::too_many_arguments)]
 async fn review_item<M: Models>(
     copy: &Path,
-    original: &Files,
+    baseline: &mut Files,
     original_pack: &Pack,
     allowed_lessons: &BTreeSet<String>,
     item: &mut Written,
     models: &M,
     programs: &dyn Programs,
+    chess: &dyn ChessAnalyser,
     limits: Limits,
     report: &mut Report,
 ) -> Result<Outcome> {
@@ -1017,7 +1219,7 @@ async fn review_item<M: Models>(
         };
         let reply = models.write(copy, &answer_prompt(item, &objection)).await?;
         let changes =
-            staging::police_with_links(original, Some(original_pack), copy, allowed_lessons)?;
+            staging::police_with_links(baseline, Some(original_pack), copy, allowed_lessons)?;
         report.put_back.extend(changes.put_back);
         let position: Position = json_in(&reply).unwrap_or(Position {
             position: "stands".to_owned(),
@@ -1037,6 +1239,10 @@ async fn review_item<M: Models>(
         item.files = revised.files;
         item.label = revised.label;
         if changed || position.position == "revised" {
+            let skipped = analyse_copy_for_items(copy, baseline, &[item], chess).await?;
+            if let Some(why) = skipped.get(&item.path) {
+                return Ok(Outcome::Broken(why.clone()));
+            }
             let failing = failures(copy, std::slice::from_ref(item), programs).await?;
             if let Some(problem) = failing.get(&item.path) {
                 return Ok(Outcome::Broken(format!(
@@ -1061,16 +1267,17 @@ async fn review_item<M: Models>(
 #[allow(clippy::too_many_arguments)]
 async fn audit_lesson<M: Models>(
     copy: &Path,
-    original: &Files,
+    baseline: &mut Files,
     original_pack: &Pack,
     allowed_lessons: &BTreeSet<String>,
     bundle: &mut Bundle,
     models: &M,
     programs: &dyn Programs,
+    chess: &dyn ChessAnalyser,
     limits: Limits,
     report: &mut Report,
 ) -> Result<Outcome> {
-    let mut verdict = judge_lesson(models, bundle, None).await?;
+    let mut verdict = judge_lesson(copy, models, bundle, None).await?;
     for _ in 0..limits.discussion_rounds {
         let Some(objection) = verdict else {
             return Ok(Outcome::Agreed);
@@ -1079,7 +1286,7 @@ async fn audit_lesson<M: Models>(
             .write(copy, &audit_answer_prompt(&bundle.lesson, &objection))
             .await?;
         let changes =
-            staging::police_with_links(original, Some(original_pack), copy, allowed_lessons)?;
+            staging::police_with_links(baseline, Some(original_pack), copy, allowed_lessons)?;
         report.put_back.extend(changes.put_back);
         let position: Position = json_in(&reply).unwrap_or(Position {
             position: "stands".to_owned(),
@@ -1102,6 +1309,10 @@ async fn audit_lesson<M: Models>(
         if lesson_changed || position.position == "revised" {
             let mut to_check: Vec<&Written> = vec![&bundle.lesson];
             to_check.extend(bundle.items.iter());
+            let skipped = analyse_copy_for_items(copy, baseline, &to_check, chess).await?;
+            if let Some(why) = skipped.get(&bundle.lesson.path) {
+                return Ok(Outcome::Broken(why.clone()));
+            }
             let failing = failures_on_paths(copy, &to_check, &[], programs).await?;
             if let Some(problem) = failing.get(&bundle.lesson.path) {
                 return Ok(Outcome::Broken(format!(
@@ -1109,7 +1320,7 @@ async fn audit_lesson<M: Models>(
                 )));
             }
         }
-        verdict = judge_lesson(models, bundle, Some(&position.reply)).await?;
+        verdict = judge_lesson(copy, models, bundle, Some(&position.reply)).await?;
     }
     Ok(match verdict {
         None => Outcome::Agreed,
@@ -1122,12 +1333,19 @@ async fn audit_lesson<M: Models>(
 
 /// Has the reviewer audit a lesson and its accompanying items, returning its objection if any.
 async fn judge_lesson<M: Models>(
+    copy: &Path,
     models: &M,
     bundle: &mut Bundle,
     writer: Option<&str>,
 ) -> Result<Option<String>> {
+    let chess_boards = describe_chess_for_bundle(copy, bundle);
     let reply = models
-        .review(&audit_prompt(&bundle.lesson, &bundle.items, writer))
+        .review(&audit_prompt(
+            &bundle.lesson,
+            &bundle.items,
+            chess_boards.as_deref(),
+            writer,
+        ))
         .await?;
     bundle.lesson.transcript.push(Turn {
         who: "reviewer".to_owned(),
@@ -1152,7 +1370,9 @@ async fn judge<M: Models>(
     solved: &str,
     writer: Option<&str>,
 ) -> Result<Option<String>> {
-    let reply = models.review(&compare_prompt(item, solved, writer)).await?;
+    let reply = models
+        .review(&compare_prompt(item, loaded, solved, writer))
+        .await?;
     item.transcript.push(Turn {
         who: "reviewer".to_owned(),
         text: reply.clone(),
@@ -1206,7 +1426,8 @@ fn numeric_mismatch(item: &Item, solved: &str) -> Option<String> {
         | Content::Lesson(_)
         | Content::Lab(_)
         | Content::Chess(_)
-        | Content::ChessPlay(_) => return None,
+        | Content::ChessPlay(_)
+        | Content::ChessMix => return None,
     };
     (!tolerance.allows(expected, given)).then(|| {
         format!(
@@ -1250,6 +1471,7 @@ fn new_items(original: &Files, copy: &Path) -> Result<Vec<Written>> {
                 reason: None,
                 items: Vec::new(),
                 linked: Vec::new(),
+                chess_evaluations: None,
             });
         }
     }
@@ -1269,6 +1491,7 @@ fn written(item: &Item, files: &Files) -> Written {
         reason: None,
         items: Vec::new(),
         linked: Vec::new(),
+        chess_evaluations: None,
     }
 }
 
@@ -1602,7 +1825,8 @@ fn blind_prompt(item: &Item) -> String {
         | Content::Lesson(_)
         | Content::Lab(_)
         | Content::Chess(_)
-        | Content::ChessPlay(_) => out.push_str(item.prompt.trim()),
+        | Content::ChessPlay(_)
+        | Content::ChessMix => out.push_str(item.prompt.trim()),
     }
     out.push_str("\n</question>\n");
     match &item.content {
@@ -1665,16 +1889,22 @@ fn blind_prompt(item: &Item) -> String {
         }
         Content::Chess(chess) => match &chess.shape {
             workshop_pack::ChessShape::Line(line) => {
-                out.push_str(&format!("\nPosition (FEN): {}\n", line.fen));
                 if let Some(setup) = &line.setup {
-                    out.push_str(&format!("Opponent plays: {setup}\n"));
+                    out.push_str(&format!("\nOpponent plays: {setup}\n"));
+                }
+                if let Some((pos, _, _)) = line.learner_positions().first() {
+                    out.push_str(&format!(
+                        "\nPosition to move from:\n{}\n",
+                        pos.describe_for_model()
+                    ));
                 }
             }
             workshop_pack::ChessShape::Choice(choice) => {
-                out.push_str(&format!("\nPosition (FEN): {}\n", choice.fen));
                 if let Some(setup) = &choice.setup {
-                    out.push_str(&format!("Opponent plays: {setup}\n"));
+                    out.push_str(&format!("\nOpponent plays: {setup}\n"));
                 }
+                let pos = choice.position_after_setup();
+                out.push_str(&format!("\nPosition:\n{}\n", pos.describe_for_model()));
                 out.push_str("\nChoices:\n");
                 for (n, c) in choice.choices.iter().enumerate() {
                     out.push_str(&format!("{}. {c}\n", n + 1));
@@ -1683,17 +1913,21 @@ fn blind_prompt(item: &Item) -> String {
             workshop_pack::ChessShape::Pool(_) => {}
         },
         Content::ChessPlay(play) => {
-            out.push_str(&format!(
-                "\nPosition (FEN): {}\nSide: {}\n",
-                play.fen, play.side
-            ));
+            if let Ok(pos) = workshop_chess::Position::from_fen(&play.fen) {
+                out.push_str(&format!(
+                    "\nPosition (side: {}):\n{}\n",
+                    play.side,
+                    pos.describe_for_model()
+                ));
+            }
         }
         Content::Card { .. }
         | Content::MentalMaths(_)
         | Content::Probability(_)
         | Content::Design { .. }
         | Content::Lesson(_)
-        | Content::Lab(_) => {}
+        | Content::Lab(_)
+        | Content::ChessMix => {}
     }
     out.push_str(
         "\nReply with JSON: {\"answer\": your answer, as a number where it's one, \"working\": brief working, \"unclear\": [anything you had to guess at]}",
@@ -1701,7 +1935,128 @@ fn blind_prompt(item: &Item) -> String {
     out
 }
 
-fn compare_prompt(item: &Written, solved: &str, writer: Option<&str>) -> String {
+/// Renders board diagrams, square piece lists and legal moves in SAN for any chess positions in
+/// `item`, so the reviewer does not have to parse FENs by eye.
+fn describe_chess_positions(item: &Item) -> Option<String> {
+    let mut blocks = Vec::new();
+    match &item.content {
+        Content::Chess(chess) => {
+            match &chess.shape {
+                ChessShape::Line(line) => {
+                    for (i, (pos, _, _)) in line.learner_positions().into_iter().enumerate() {
+                        blocks.push(format!(
+                            "Position at learner move {}:\n{}",
+                            i + 1,
+                            pos.describe_for_model()
+                        ));
+                    }
+                }
+                ChessShape::Choice(choice) => {
+                    blocks.push(format!(
+                        "Position:\n{}",
+                        choice.position_after_setup().describe_for_model()
+                    ));
+                }
+                ChessShape::Pool(_) => {}
+            }
+            for text in [
+                Some(item.prompt.as_str()),
+                Some(chess.explanation.as_str()),
+                chess.hint.as_deref(),
+            ]
+            .into_iter()
+            .flatten()
+            {
+                append_chess_block_descriptions(text, &mut blocks);
+            }
+        }
+        Content::ChessPlay(play) => {
+            if let Ok(pos) = workshop_chess::Position::from_fen(&play.fen) {
+                blocks.push(format!("Position:\n{}", pos.describe_for_model()));
+            }
+        }
+        Content::Lesson(lesson) => {
+            append_chess_block_descriptions(&item.prompt, &mut blocks);
+            for (i, seg) in lesson.segments.iter().enumerate() {
+                append_chess_block_descriptions(&seg.body, &mut blocks);
+                if let Some(check) = &seg.check {
+                    append_chess_block_descriptions(&check.explanation, &mut blocks);
+                    if let workshop_pack::CheckKind::Move {
+                        position_fen,
+                        setup,
+                        ..
+                    } = &check.kind
+                        && let Ok(pos) = workshop_chess::Position::from_fen(position_fen)
+                    {
+                        let setup_note = setup
+                            .as_ref()
+                            .map(|s| format!(" (after opponent plays {s})"))
+                            .unwrap_or_default();
+                        blocks.push(format!(
+                            "Segment {} move check{setup_note}:\n{}",
+                            i + 1,
+                            pos.describe_for_model()
+                        ));
+                    }
+                }
+            }
+            if let Some(explain) = &lesson.explain {
+                append_chess_block_descriptions(&explain.prompt, &mut blocks);
+                append_chess_block_descriptions(&explain.answer, &mut blocks);
+            }
+        }
+        _ => {}
+    }
+    (!blocks.is_empty()).then(|| blocks.join("\n\n"))
+}
+
+fn append_chess_block_descriptions(markdown: &str, out: &mut Vec<String>) {
+    let Ok(blocks) = workshop_pack::chess::validate_chess_blocks(markdown) else {
+        return;
+    };
+    for (idx, block) in blocks.iter().enumerate() {
+        let Ok(mut pos) = workshop_chess::Position::from_fen(&block.fen) else {
+            continue;
+        };
+        let label = block
+            .caption
+            .as_deref()
+            .map(|c| format!("Chess diagram ({c})"))
+            .unwrap_or_else(|| format!("Chess diagram {}", idx + 1));
+        out.push(format!("{label} (start):\n{}", pos.describe_for_model()));
+        for san in &block.moves {
+            let Ok(mv) = pos.parse_san(san) else { break };
+            let Ok(next) = pos.play(mv) else { break };
+            pos = next;
+        }
+        if !block.moves.is_empty() {
+            out.push(format!(
+                "{label} (after {}):\n{}",
+                block.moves.join(" "),
+                pos.describe_for_model()
+            ));
+        }
+    }
+}
+
+fn describe_chess_for_bundle(copy: &Path, bundle: &Bundle) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Ok(loaded) = load_item(copy, &bundle.lesson.path)
+        && let Some(desc) = describe_chess_positions(&loaded)
+    {
+        parts.push(format!("Lesson {}:\n{desc}", bundle.lesson.path));
+    }
+    for item in &bundle.items {
+        if let Ok(loaded) = load_item(copy, &item.path)
+            && let Some(desc) = describe_chess_positions(&loaded)
+        {
+            parts.push(format!("Item {}:\n{desc}", item.path));
+        }
+    }
+    (!parts.is_empty()).then(|| parts.join("\n\n"))
+}
+
+fn compare_prompt(item: &Written, loaded: &Item, solved: &str, writer: Option<&str>) -> String {
     let mut out = String::from("<item>\n");
     for (path, text) in &item.files {
         out.push_str(&format!(
@@ -1709,8 +2064,14 @@ fn compare_prompt(item: &Written, solved: &str, writer: Option<&str>) -> String 
             text.trim_end()
         ));
     }
+    out.push_str("</item>\n\n");
+    if let Some(boards) = describe_chess_positions(loaded) {
+        out.push_str(&format!(
+            "<chess_positions>\n{boards}\n</chess_positions>\n\n"
+        ));
+    }
     out.push_str(&format!(
-        "</item>\n\n<your_blind_solution>\n{}\n</your_blind_solution>\n\n",
+        "<your_blind_solution>\n{}\n</your_blind_solution>\n\n",
         solved.trim()
     ));
     match writer {
@@ -1735,7 +2096,12 @@ fn answer_prompt(item: &Written, objection: &str) -> String {
 }
 
 /// Prompt asking the reviewer to audit a lesson and its accompanying items.
-fn audit_prompt(lesson: &Written, items: &[Written], writer: Option<&str>) -> String {
+fn audit_prompt(
+    lesson: &Written,
+    items: &[Written],
+    chess_positions: Option<&str>,
+    writer: Option<&str>,
+) -> String {
     let mut out = String::from("Audit this lesson and its accompanying items.\n\n<lesson>\n");
     for (path, text) in &lesson.files {
         out.push_str(&format!(
@@ -1753,6 +2119,11 @@ fn audit_prompt(lesson: &Written, items: &[Written], writer: Option<&str>) -> St
         }
     }
     out.push_str("</items>\n\n");
+    if let Some(boards) = chess_positions {
+        out.push_str(&format!(
+            "<chess_positions>\n{boards}\n</chess_positions>\n\n"
+        ));
+    }
     match writer {
         Some(reply) => out.push_str(&format!(
             "You objected to the lesson, and its author replied, perhaps revising it, as it is above:\n<author>\n{}\n</author>\n\nLook again: are your objections resolved and is the lesson now accurate and clear?",

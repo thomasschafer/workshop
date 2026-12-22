@@ -58,7 +58,8 @@ fn reference(item: &Item) -> Result<String> {
         | Content::Lesson(_)
         | Content::Lab(_)
         | Content::Chess(_)
-        | Content::ChessPlay(_) => bail!("{} can't be a timed round", item.label()),
+        | Content::ChessPlay(_)
+        | Content::ChessMix => bail!("{} can't be a timed round", item.label()),
     })
 }
 
@@ -85,7 +86,8 @@ pub fn prompt(item: &Item, round: &Round) -> Result<String> {
         | Content::Lesson(_)
         | Content::Lab(_)
         | Content::Chess(_)
-        | Content::ChessPlay(_) => item.prompt.clone(),
+        | Content::ChessPlay(_)
+        | Content::ChessMix => item.prompt.clone(),
     };
     let mut out = format!(
         "<problem>\n{}\n</problem>\n\n<reference>\n{}\n</reference>\n\n",

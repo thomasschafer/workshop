@@ -35,6 +35,14 @@ Because a lesson has nothing to solve blind, the reviewer audits it instead, giv
 
 The author doesn't write labs (as [docs/packs.md](packs.md#labs) describes them) yet: a lab is carried out on the learner's own machine, so neither its check nor the reviewer can show it's right. A lab the writer writes anyway is left out of the run, and the summary says so.
 
+## Chess
+
+The writer can write `chess` line items, `chess` questions, and lessons with ```` ```chess ```` blocks and move checks. It doesn't write chess pools, `chess-mix`, or `chess-play` items; any it writes are left out of the run.
+
+Because the writer has no chess engine, Workshop runs engine analysis on the copy after each of the writer's turns and then runs the pack's checks, sending any failures (such as a move whose engine verdict misses the goal, too many best moves, or an illegal move named in backticks) back to the writer to fix. Accepted items' evaluations are merged into the pack's `chess-evaluations.json` in the same commit; queued items carry their evaluations until approved. Without a chess engine installed, chess items and lessons with move checks are left out as unable to be checked here.
+
+Because models often misread FEN strings, the reviewer is given each position's board drawn as text, a list of what sits on every square, and all legal moves in SAN alongside the FEN.
+
 ## Problems in parts, and in API mode
 
 The writer can write coding problems in parts, where each part adds requirements to the last and the learner keeps their code from one to the next, and problems in API mode, where the learner writes a class or functions in Python that the tests call, as [docs/packs.md](packs.md#problems-in-parts) describes. They suit skills about designing code that's easy to change, such as data structures with state, an editor's buffer or an inventory, more than a single algorithm. Every part must pass its check, as `workshop pack check` runs it: each part's references must pass its tests and the earlier parts' it doesn't replace, and agree with the brute forces that apply. The reviewer solves the whole problem, every part, blind.

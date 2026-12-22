@@ -8,6 +8,7 @@ repository.workspace = true
 publish = false
 
 [dependencies]
+workshop-chess.workspace = true
 workshop-pack.workspace = true
 anyhow.workspace = true
 serde.workspace = true

@@ -12,11 +12,11 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use workshop_author::{
-    AskedQuestion, Brief, LessonRequest, Limits, Linked, Models, Report, SkillCoverage, TooEasy,
-    WeakSkill, Written,
+    AskedQuestion, Brief, ChessAnalyser, LessonRequest, Limits, Linked, Models, Report,
+    SkillCoverage, TooEasy, WeakSkill, Written,
 };
 use workshop_learning::{Clock, SkillMastery};
-use workshop_pack::{Content, Item, Kind, Lesson, Pack};
+use workshop_pack::{Content, EVALUATIONS_FILE, Item, Kind, Lesson, Pack};
 use workshop_provider::{AgentConfig, CallSpec, ProviderRunner, Role};
 
 use crate::config::Config;
@@ -249,7 +249,7 @@ pub fn pacing(learning: &Learning, pack: &Pack, pace_weeks: u32, now: i64) -> Re
     let mut untried = 0;
     let mut started_last_28_days = 0;
     for item in &pack.items {
-        if item.kind == Kind::Lesson {
+        if matches!(item.kind, Kind::Lesson | Kind::ChessMix) {
             continue;
         }
         if has_goals
@@ -569,6 +569,69 @@ impl Models for ProviderModels {
             .await
             .context("the reviewer")?
             .text)
+    }
+}
+
+/// Analyses chess positions on the author's copy using the configured UCI engine (or `stockfish`
+/// on `PATH`).
+struct EngineChessAnalyser {
+    engine: Option<PathBuf>,
+}
+
+impl ChessAnalyser for EngineChessAnalyser {
+    fn available(&self) -> bool {
+        workshop_chess::find_engine(self.engine.as_deref()).is_some()
+    }
+
+    fn analyse<'a>(
+        &'a self,
+        copy: &'a Path,
+        positions: &'a BTreeMap<String, workshop_chess::Position>,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<workshop_chess::Evaluations>> + Send + 'a>,
+    > {
+        let engine_path = self.engine.clone();
+        Box::pin(async move {
+            let eval_path = copy.join(EVALUATIONS_FILE);
+            let existing = match std::fs::read_to_string(&eval_path) {
+                Ok(text) => Some(workshop_chess::Evaluations::from_json_str(&text)?),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
+                Err(err) => return Err(err.into()),
+            };
+            let depth = existing
+                .as_ref()
+                .map_or(workshop_chess::DEFAULT_DEPTH, |e| e.depth);
+            let mut evals =
+                existing.unwrap_or_else(|| workshop_chess::Evaluations::new(String::new(), depth));
+
+            let missing: Vec<(&String, &workshop_chess::Position)> = positions
+                .iter()
+                .filter(|(key, pos)| {
+                    let Some(stored) = evals.positions.get(key.as_str()) else {
+                        return true;
+                    };
+                    let legal: BTreeSet<String> =
+                        pos.legal_moves().into_iter().map(|m| m.uci()).collect();
+                    let stored_keys: BTreeSet<String> = stored.keys().cloned().collect();
+                    legal != stored_keys
+                })
+                .collect();
+
+            if !missing.is_empty() {
+                let mut engine = workshop_chess::Engine::spawn(engine_path.as_deref()).await?;
+                if evals.engine.is_empty() {
+                    evals.engine = engine.name().to_owned();
+                }
+                for (key, pos) in missing {
+                    let pos_eval = engine.analyse(pos, depth).await?;
+                    evals.positions.insert(key.clone(), pos_eval);
+                }
+                engine.quit().await;
+                let json = evals.to_json_string()?;
+                workshop_common::files::write_atomic(&eval_path, json.as_bytes())?;
+            }
+            Ok(evals)
+        })
     }
 }
 
@@ -993,11 +1056,15 @@ async fn run_locked(
         fix_rounds: config.author.fix_rounds,
         discussion_rounds: config.author.discussion_rounds,
     };
+    let chess_analyser = EngineChessAnalyser {
+        engine: config.chess.engine.clone(),
+    };
     let result = workshop_author::run(
         &dir,
         &work_dir.join("copy"),
         &models,
         &checker,
+        &chess_analyser,
         &brief,
         limits,
         &ask,
@@ -1029,7 +1096,13 @@ async fn run_locked(
         }
     })?;
 
-    let (commit, clashing, unlinked) = land(&dir, &report.accepted, &report.linked).await?;
+    let (commit, clashing, unlinked) = land(
+        &dir,
+        &report.accepted,
+        &report.linked,
+        report.chess_evaluations.as_ref(),
+    )
+    .await?;
     for mut item in clashing {
         item.reason = Some("the pack has a file of the same name now".to_owned());
         report.accepted.retain(|a| a.path != item.path);
@@ -1064,6 +1137,7 @@ async fn land(
     dir: &Path,
     items: &[Written],
     linked: &[Linked],
+    evaluations: Option<&workshop_chess::Evaluations>,
 ) -> Result<(Option<String>, Vec<Written>, BTreeSet<String>)> {
     // If a lesson clashes, hold back its accompanying items and links too so nothing lands broken.
     let clashing_lessons: BTreeSet<&str> = items
@@ -1114,9 +1188,72 @@ async fn land(
     if landed.is_empty() && landed_links.is_empty() {
         return Ok((None, clashing, skipped_links));
     }
+    if let Some(new_evals) = evaluations
+        && merge_evaluations_for_items(dir, &landed, new_evals)?
+    {
+        paths.push(EVALUATIONS_FILE.to_owned());
+    }
     let commit =
         crate::pack_files::commit(dir, &paths, &commit_message(&landed, &landed_links)).await?;
     Ok((commit, clashing, skipped_links))
+}
+
+/// Merges the chess evaluations needed by `landed` items into `dir/chess-evaluations.json`,
+/// preserving existing entries. Returns `true` if `chess-evaluations.json` was written.
+fn merge_evaluations_for_items(
+    dir: &Path,
+    landed: &[&Written],
+    new_evals: &workshop_chess::Evaluations,
+) -> Result<bool> {
+    if new_evals.positions.is_empty() {
+        return Ok(false);
+    }
+    let pack = Pack::load(dir)?;
+    let landed_paths: BTreeSet<&str> = landed.iter().map(|i| i.path.as_str()).collect();
+    let mut needed_keys = BTreeSet::new();
+    for item in &pack.items {
+        if !landed_paths.contains(item.path.as_str()) {
+            continue;
+        }
+        match &item.content {
+            Content::Chess(c) => {
+                for pos in c.learner_positions() {
+                    needed_keys.insert(pos.key());
+                }
+            }
+            Content::Lesson(lesson) => {
+                for pos in lesson.move_check_positions() {
+                    needed_keys.insert(pos.key());
+                }
+            }
+            _ => {}
+        }
+    }
+    if needed_keys.is_empty() {
+        return Ok(false);
+    }
+    let eval_path = dir.join(EVALUATIONS_FILE);
+    let mut merged = match std::fs::read_to_string(&eval_path) {
+        Ok(text) => workshop_chess::Evaluations::from_json_str(&text)
+            .with_context(|| format!("reading {}", eval_path.display()))?,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            workshop_chess::Evaluations::new(new_evals.engine.clone(), new_evals.depth)
+        }
+        Err(err) => return Err(err).with_context(|| format!("reading {}", eval_path.display())),
+    };
+    let mut changed = false;
+    for key in needed_keys {
+        if let Some(pos_eval) = new_evals.positions.get(&key) {
+            merged.positions.insert(key, pos_eval.clone());
+            changed = true;
+        }
+    }
+    if !changed {
+        return Ok(false);
+    }
+    let json = merged.to_json_string()?;
+    crate::pack_files::write(dir, EVALUATIONS_FILE, &json)?;
+    Ok(true)
 }
 
 fn commit_message(items: &[&Written], linked: &[&Linked]) -> String {
@@ -1244,6 +1381,24 @@ async fn approve_queued(config: &Config, paths: &Paths, queued: &Queued) -> Resu
             crate::pack_files::write(&dir, &link.path, &link.content)?;
             rollback.restored.push((target, before));
             applied_links.push(link);
+        }
+    }
+    if let Some(new_evals) = &item.chess_evaluations
+        && !new_evals.positions.is_empty()
+    {
+        let eval_path = dir.join(EVALUATIONS_FILE);
+        let existed = eval_path.is_file();
+        let before = existed
+            .then(|| std::fs::read(&eval_path))
+            .transpose()
+            .with_context(|| format!("reading {}", eval_path.display()))?;
+        if merge_evaluations_for_items(&dir, &all_items, new_evals)? {
+            if let Some(bytes) = before {
+                rollback.restored.push((eval_path, bytes));
+            } else {
+                rollback.written.push(eval_path);
+            }
+            all_written_files.insert(EVALUATIONS_FILE.to_owned());
         }
     }
     let pack = Pack::load(&dir)?;

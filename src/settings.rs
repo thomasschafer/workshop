@@ -24,6 +24,9 @@ pub struct AppSettings {
     /// A private leaderboard to show, if the user has chosen one.
     #[serde(default)]
     pub leaderboard: Option<crate::aoc::LeaderboardId>,
+    /// Lichess username for importing the learner's own chess games, if set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lichess_username: Option<String>,
 }
 
 impl AppSettings {
@@ -34,6 +37,7 @@ impl AppSettings {
             theme: ThemeSettings::default(),
             commit_after_star: None,
             leaderboard: None,
+            lichess_username: None,
         }
     }
 
@@ -105,6 +109,7 @@ mod tests {
             theme: ThemeSettings::default(),
             commit_after_star: Some(true),
             leaderboard: Some(crate::aoc::LeaderboardId::try_from("123456".to_owned()).unwrap()),
+            lichess_username: Some("alice".into()),
         };
         chosen.save(&paths).unwrap();
         assert_eq!(AppSettings::load(&config, &paths), chosen);

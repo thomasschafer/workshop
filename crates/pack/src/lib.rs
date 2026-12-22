@@ -307,7 +307,8 @@ impl Pack {
                 | Content::Review(_)
                 | Content::Design { .. }
                 | Content::Lab(_)
-                | Content::ChessPlay(_) => {}
+                | Content::ChessPlay(_)
+                | Content::ChessMix => {}
             }
         }
         required
@@ -341,6 +342,7 @@ impl Pack {
                 });
             }
         }
+        report.problems.extend(pool_seed_collisions(self));
         report
     }
 
@@ -572,17 +574,116 @@ fn check_item(item: &Item, pack: &Pack) -> Option<(Verdict, Vec<String>)> {
         Content::Coding(_) | Content::Reading(_) => None,
         Content::Lesson(lesson) => Some(check_lesson(item, lesson, pack)),
         Content::Lab(lab) => Some((check_lab(lab, pack).into(), Vec::new())),
-        Content::Chess(chess) => Some((
-            chess::check_chess(chess, pack.chess_evaluations.as_ref()).into(),
+        Content::Chess(chess) => {
+            if let ChessShape::Pool(pool) = &chess.shape
+                && let Some(err) = pool_item_seed_collision(item, pool, pack)
+            {
+                return Some((Verdict::Failed(err), Vec::new()));
+            }
+            let (outcome, warnings) =
+                chess::check_chess(&item.prompt, chess, pack.chess_evaluations.as_ref());
+            Some((outcome.into(), warnings))
+        }
+        Content::ChessPlay(play) => Some((
+            chess::check_chess_play(&item.prompt, play).into(),
             Vec::new(),
         )),
-        Content::ChessPlay(play) => Some((Ok(play.summary()).into(), Vec::new())),
+        Content::ChessMix => Some((check_chess_mix(item, pack).into(), Vec::new())),
         Content::Card { .. }
         | Content::MentalMaths(_)
         | Content::Probability(_)
         | Content::Review(_)
         | Content::Design { .. } => Some((check_without_programs(item).into(), Vec::new())),
     }
+}
+
+/// A chess-mix draws from every pool in its pack in the same track, so there must be at least
+/// one such pool.
+fn check_chess_mix(item: &Item, pack: &Pack) -> Result<String, String> {
+    let pools = pack
+        .items
+        .iter()
+        .filter(|other| {
+            other.track == item.track
+                && matches!(
+                    &other.content,
+                    Content::Chess(chess) if matches!(chess.shape, ChessShape::Pool(_))
+                )
+        })
+        .count();
+    if pools == 0 {
+        return Err(
+            "a chess-mix needs at least one chess pool in the same pack and track".to_owned(),
+        );
+    }
+    chess::check_chess_mix_prose(&item.prompt)?;
+    Ok(format!(
+        "a chess mix drawing from {pools} {}",
+        if pools == 1 { "pool" } else { "pools" }
+    ))
+}
+
+/// Refuses two pool puzzle ids anywhere in a pack that hash to the same 52-bit seed.
+fn pool_seed_collisions(pack: &Pack) -> Vec<Problem> {
+    let mut seen: BTreeMap<u64, (&str, &str)> = BTreeMap::new();
+    let mut problems = Vec::new();
+    for item in &pack.items {
+        let Content::Chess(chess) = &item.content else {
+            continue;
+        };
+        let ChessShape::Pool(pool) = &chess.shape else {
+            continue;
+        };
+        for puzzle in &pool.positions {
+            let seed = puzzle.seed();
+            if let Some((other_path, other_id)) = seen.insert(seed, (&item.path, &puzzle.id)) {
+                problems.push(Problem {
+                    path: item.path.clone(),
+                    message: format!(
+                        "pool puzzle {:?} has the same seed hash ({seed}) as {:?} in {other_path}",
+                        puzzle.id, other_id
+                    ),
+                });
+            }
+        }
+    }
+    problems
+}
+
+/// Checks whether any puzzle in `pool` collides with another puzzle in `pool` or another pool in
+/// `pack` (for `check_only`).
+fn pool_item_seed_collision(item: &Item, pool: &ChessPool, pack: &Pack) -> Option<String> {
+    let mut seen: BTreeMap<u64, (&str, &str)> = BTreeMap::new();
+    for other in &pack.items {
+        if other.path == item.path {
+            continue;
+        }
+        if let Content::Chess(chess) = &other.content
+            && let ChessShape::Pool(other_pool) = &chess.shape
+        {
+            for puzzle in &other_pool.positions {
+                seen.entry(puzzle.seed())
+                    .or_insert((&other.path, &puzzle.id));
+            }
+        }
+    }
+    let mut local: BTreeMap<u64, &str> = BTreeMap::new();
+    for puzzle in &pool.positions {
+        let seed = puzzle.seed();
+        if let Some(other_id) = local.insert(seed, &puzzle.id) {
+            return Some(format!(
+                "pool puzzle {:?} has the same seed hash ({seed}) as {other_id:?}",
+                puzzle.id
+            ));
+        }
+        if let Some((other_path, other_id)) = seen.get(&seed) {
+            return Some(format!(
+                "pool puzzle {:?} has the same seed hash ({seed}) as {other_id:?} in {other_path}",
+                puzzle.id
+            ));
+        }
+    }
+    None
 }
 
 /// A lab's check, which can only be of its form, as the learner carries it out on a machine of
@@ -671,6 +772,11 @@ fn check_lesson(item: &Item, lesson: &Lesson, pack: &Pack) -> (Verdict, Vec<Stri
             errors.push(err);
         }
     }
+    errors.extend(chess::check_lesson_chess_prose(
+        &item.prompt,
+        lesson,
+        pack.chess_evaluations.as_ref(),
+    ));
     let verdict = if errors.is_empty() {
         Verdict::Passed(lesson.summary())
     } else {
@@ -752,6 +858,7 @@ fn check_without_programs(item: &Item) -> Result<String, String> {
         Content::Lab(_) => unreachable!("checked by check_lab"),
         Content::Chess(_) => unreachable!("checked by check_chess"),
         Content::ChessPlay(_) => unreachable!("checked by check_item"),
+        Content::ChessMix => unreachable!("checked by check_item"),
         // Reading it applied the change, and found each defect where it says.
         Content::Review(review) => Ok(format!(
             "the change to {} applies, and its {} {} where {} say{}",
@@ -1496,5 +1603,130 @@ mod tests {
         let report = unused.check(&NotRun).await;
         assert!(!report.passed());
         assert!(report.failures()[0].message.contains("unused position"));
+    }
+
+    #[tokio::test]
+    async fn checks_chess_prose_pool_warnings_seed_collisions_and_chess_mix() {
+        let pos =
+            workshop_chess::Position::from_fen("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1").unwrap();
+        let make_evals = |positions: &[(&str, &str)]| {
+            let mut evals = workshop_chess::Evaluations::new("FakeFish", 16);
+            for (fen, best_uci) in positions {
+                let p = workshop_chess::Position::from_fen(fen).unwrap();
+                let mut map = workshop_chess::PositionEval::new();
+                for mv in p.legal_moves() {
+                    let uci = mv.uci();
+                    let score = if uci == *best_uci {
+                        workshop_chess::Score::Mate(1)
+                    } else {
+                        workshop_chess::Score::Cp(0)
+                    };
+                    map.insert(
+                        uci,
+                        workshop_chess::MoveEval {
+                            score,
+                            line: Vec::new(),
+                        },
+                    );
+                }
+                evals.positions.insert(p.key(), map);
+            }
+            evals.to_json_string().unwrap()
+        };
+
+        let pool_csv = "id,fen,moves,rating\n\
+            p1,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d2 e1e8,800\n\
+            p2,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d3 e1e8,900\n\
+            p3,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d4 e1e8,1000\n\
+            p4,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d5 e1e8,1100\n\
+            p5,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d6 e1e8,1200\n";
+        let evals = make_evals(&[
+            ("6k1/5ppp/8/8/8/8/3r1PPP/4R1K1 w - - 0 1", "e1e8"),
+            ("6k1/5ppp/8/8/8/3r4/5PPP/4R1K1 w - - 0 1", "e1e8"),
+            ("6k1/5ppp/8/8/3r4/8/5PPP/4R1K1 w - - 0 1", "e1e8"),
+            ("6k1/5ppp/8/3r4/8/8/5PPP/4R1K1 w - - 0 1", "e1e8"),
+            ("6k1/5ppp/3r4/8/8/8/5PPP/4R1K1 w - - 0 1", "e1e8"),
+            (&pos.fen(), "e1e8"),
+        ]);
+
+        // Pool with an illustrative move in explanation -> warns, does not fail.
+        let pool_md = "+++\nkind = \"chess\"\nskills = [\"dice\"]\npool = \"positions.csv\"\n+++\nFind mate.\n\n## Explanation\n\nLike `Qxf7#`, back-rank mates trap the king.\n";
+        let mix_md = "+++\nkind = \"chess-mix\"\ntitle = \"Mixed puzzles\"\nskills = [\"dice\"]\n+++\nMixed tactics without labels.\n";
+        let pack = Pack::from_files(files(&[
+            ("pack.toml", MANIFEST),
+            ("items/pool/item.md", pool_md),
+            ("items/pool/positions.csv", pool_csv),
+            ("items/mix.md", mix_md),
+            ("chess-evaluations.json", &evals),
+        ]))
+        .unwrap();
+        let report = pack.check(&NotRun).await;
+        // Unused `pos` is in evals here only for lesson below; verify pool warnings and mix pass.
+        let pool_checked = report
+            .items
+            .iter()
+            .find(|i| i.path == "items/pool/item.md")
+            .unwrap();
+        assert!(matches!(pool_checked.verdict, Verdict::Passed(_)));
+        assert_eq!(pool_checked.warnings.len(), 1);
+        assert!(pool_checked.warnings[0].contains("Qxf7#"));
+        let mix_checked = report
+            .items
+            .iter()
+            .find(|i| i.path == "items/mix.md")
+            .unwrap();
+        assert!(matches!(mix_checked.verdict, Verdict::Passed(_)));
+
+        // Two pools with colliding puzzle id in one pack are refused.
+        let pack_collide = Pack::from_files(files(&[
+            ("pack.toml", MANIFEST),
+            ("items/pool-a/item.md", pool_md),
+            ("items/pool-a/positions.csv", pool_csv),
+            ("items/pool-b/item.md", pool_md),
+            ("items/pool-b/positions.csv", pool_csv),
+            ("chess-evaluations.json", &evals),
+        ]))
+        .unwrap();
+        let report = pack_collide.check(&NotRun).await;
+        assert!(!report.passed());
+        assert!(
+            report
+                .failures()
+                .iter()
+                .any(|p| p.message.contains("same seed hash")),
+            "{:?}",
+            report.failures()
+        );
+
+        // Chess-mix without a pool in the same track fails.
+        let mix_alone =
+            Pack::from_files(files(&[("pack.toml", MANIFEST), ("items/mix.md", mix_md)])).unwrap();
+        let report = mix_alone.check(&NotRun).await;
+        assert!(!report.passed());
+        assert!(
+            report.failures()[0]
+                .message
+                .contains("at least one chess pool")
+        );
+
+        // Chess-play and chess lesson fail on illegal backticked moves in prose.
+        let bad_play = "+++\nkind = \"chess-play\"\nskills = [\"dice\"]\nfen = \"6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1\"\nside = \"white\"\naim = \"win\"\nstrength = 1200\nmoves = 10\n+++\nWin from here.\n\n## Explanation\n\nPlay `Nf3` first.\n";
+        let bad_lesson = "+++\nkind = \"lesson\"\nskills = [\"dice\"]\n[[sources]]\ntitle = \"S\"\nurl = \"https://example.com\"\n[[checks]]\nsegment = 1\nprompt = \"Mate.\"\nfen = \"6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1\"\nplay = [\"Re8#\"]\ngoal = \"best\"\nexplanation = \"`Bc4` wins.\"\n+++\nIntro.\n\n## One\n\nText.\n";
+        let pack_bad_prose = Pack::from_files(files(&[
+            ("pack.toml", MANIFEST),
+            ("items/play.md", bad_play),
+            ("items/lesson.md", bad_lesson),
+            (
+                "chess-evaluations.json",
+                &make_evals(&[(&pos.fen(), "e1e8")]),
+            ),
+        ]))
+        .unwrap();
+        let report = pack_bad_prose.check(&NotRun).await;
+        assert!(!report.passed());
+        let failures = report.failures();
+        let msgs: Vec<&str> = failures.iter().map(|p| p.message.as_str()).collect();
+        assert!(msgs.iter().any(|m| m.contains("Nf3")), "{msgs:?}");
+        assert!(msgs.iter().any(|m| m.contains("Bc4")), "{msgs:?}");
     }
 }

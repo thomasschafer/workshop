@@ -40,9 +40,11 @@ A tutor gives hints that don't give the problem away, through your discussion mo
 
 ## Chess
 
-Packs can include chess lines to play, multiple-choice questions about positions, pools of rated tactics sharing one pattern, and positions to play out against an external UCI engine such as Stockfish (`chess-play`). Lessons can embed fenced ```` ```chess ```` diagrams and ask for a move on the board as a segment check.
+Packs can include chess lines to play, multiple-choice questions about positions, pools of rated tactics sharing one pattern, unlabelled mixed puzzle sets (`chess-mix`), and positions to play out against an external UCI engine such as Stockfish (`chess-play`). Lessons can embed fenced ```` ```chess ```` diagrams and ask for a move on the board as a segment check.
 
-Each move's verdict (Best, Good, Inaccuracy, Mistake or Blunder) comes from how much expected win chance it loses against the best move in `chess-evaluations.json`, generated ahead of time with `workshop pack analyse` so practising short items works offline without running an engine. For rated pools, Workshop estimates your level from past attempts as Elo games and draws failed positions first, then unseen ones near your target level.
+Each move's verdict (Best, Good, Inaccuracy, Mistake or Blunder) comes from how much expected win chance it loses against the best move in `chess-evaluations.json`, generated ahead of time with `workshop pack analyse` so practising short items works offline without running an engine. For rated pools and mixed puzzle sets, Workshop estimates your level from the first attempt at each distinct position as Elo games, drawing unseen positions near your target level (and interleaving pools in a `chess-mix`, alongside a fixed daily position).
+
+When an external UCI engine is installed, Workshop can also play positions out live (stopping the idle engine after 5 minutes) and import your own games from PGN or your public Lichess games into a managed `chess-games/` pack in Workshop's data directory, turning up to three key mistakes or blunders per game into sound-move drills.
 
 
 ## Design sessions and timed rounds

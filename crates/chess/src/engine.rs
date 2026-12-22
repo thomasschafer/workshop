@@ -7,14 +7,37 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use workshop_common::programs::find_program;
 
 use crate::evaluations::{MAX_REFUTATION_PLIES, MoveEval, PositionEval};
-use crate::position::{Move, Position};
-use crate::score::{Score, Strength, verdict};
+use crate::position::{Move, Position, uci_line_to_san};
+use crate::score::{Score, Strength, Verdict, verdict};
+
+/// Evaluation of one move compared against the best move in the same position, computed with at
+/// most two single-PV searches rather than MultiPV over every legal move.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MoveJudgement {
+    pub played_uci: String,
+    pub played_san: String,
+    pub best_uci: String,
+    pub best_san: String,
+    pub best_score: Score,
+    pub played_score: Score,
+    pub verdict: Verdict,
+    /// Reply line that punishes an inaccuracy, mistake or blunder (at most 4 plies, UCI).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub line: Vec<String>,
+    /// The same punishing reply line in SAN, starting after the played move.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub line_san: Vec<String>,
+    /// Principal variation starting with `best_san` (at most 4 plies, SAN).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub best_line_san: Vec<String>,
+}
 
 /// Default search depth for `workshop pack analyse`.
 pub const DEFAULT_DEPTH: u8 = 16;
@@ -242,6 +265,185 @@ impl Engine {
             eval.insert(uci, MoveEval { score, line });
         }
         Ok(eval)
+    }
+
+    /// Judges a single legal move `played` in `pos_before` against the engine's best move at
+    /// `depth`, using at most two single-PV searches (`MultiPV 1`) rather than MultiPV over every
+    /// legal move.
+    pub async fn judge_move(
+        &mut self,
+        pos_before: &Position,
+        played: Move,
+        depth: u8,
+    ) -> Result<MoveJudgement, EngineError> {
+        let played_uci = played.uci();
+        let played_san = pos_before.san(played).map_err(|err| {
+            EngineError::Protocol(format!("cannot format played move `{played_uci}`: {err}"))
+        })?;
+        let pos_after = pos_before.play(played).map_err(|err| {
+            EngineError::Protocol(format!("played move `{played_uci}` is illegal: {err}"))
+        })?;
+
+        self.send("setoption name UCI_LimitStrength value false")
+            .await?;
+        self.send("setoption name Skill Level value 20").await?;
+        self.send("setoption name MultiPV value 1").await?;
+        self.is_ready().await?;
+
+        let best_info = self.search_single_pv(pos_before, depth, None).await?;
+        let best_uci = best_info.pv.first().cloned().ok_or_else(|| {
+            EngineError::Protocol(format!(
+                "engine returned no principal variation for {}",
+                pos_before.key()
+            ))
+        })?;
+        let best_mv = pos_before.parse_uci(&best_uci).map_err(|err| {
+            EngineError::Protocol(format!(
+                "engine suggested illegal best move `{best_uci}`: {err}"
+            ))
+        })?;
+        let best_san = pos_before.san(best_mv).map_err(|err| {
+            EngineError::Protocol(format!("cannot format best move `{best_uci}`: {err}"))
+        })?;
+        let best_score = best_info.score;
+        let best_pv_prefix: Vec<String> = best_info
+            .pv
+            .iter()
+            .take(MAX_REFUTATION_PLIES)
+            .cloned()
+            .collect();
+        let best_line_san = uci_line_to_san(pos_before, &best_pv_prefix);
+
+        if played_uci == best_uci {
+            return Ok(MoveJudgement {
+                played_uci,
+                played_san,
+                best_uci,
+                best_san,
+                best_score,
+                played_score: best_score,
+                verdict: Verdict::Best,
+                line: Vec::new(),
+                line_san: Vec::new(),
+                best_line_san,
+            });
+        }
+
+        if pos_after.is_checkmate() {
+            let played_score = Score::Mate(1);
+            return Ok(MoveJudgement {
+                played_uci,
+                played_san,
+                best_uci,
+                best_san,
+                best_score,
+                played_score,
+                verdict: verdict(best_score, played_score),
+                line: Vec::new(),
+                line_san: Vec::new(),
+                best_line_san,
+            });
+        }
+
+        if pos_after.is_stalemate() {
+            let played_score = Score::Cp(0);
+            return Ok(MoveJudgement {
+                played_uci,
+                played_san,
+                best_uci,
+                best_san,
+                best_score,
+                played_score,
+                verdict: verdict(best_score, played_score),
+                line: Vec::new(),
+                line_san: Vec::new(),
+                best_line_san,
+            });
+        }
+
+        let played_info = self
+            .search_single_pv(pos_before, depth, Some(&played_uci))
+            .await?;
+        let played_score = played_info.score;
+        let move_verdict = verdict(best_score, played_score);
+        let line = if move_verdict.is_punishable() {
+            valid_refutation(
+                pos_before,
+                &played_uci,
+                played_info.pv.iter().skip(1).take(MAX_REFUTATION_PLIES),
+            )
+        } else {
+            Vec::new()
+        };
+        let line_san = uci_line_to_san(&pos_after, &line);
+
+        Ok(MoveJudgement {
+            played_uci,
+            played_san,
+            best_uci,
+            best_san,
+            best_score,
+            played_score,
+            verdict: move_verdict,
+            line,
+            line_san,
+            best_line_san,
+        })
+    }
+
+    async fn search_single_pv(
+        &mut self,
+        pos: &Position,
+        depth: u8,
+        searchmove: Option<&str>,
+    ) -> Result<ParsedInfo, EngineError> {
+        self.send(&format!("position fen {}", pos.fen())).await?;
+        match searchmove {
+            Some(mv) => {
+                self.send(&format!("go depth {depth} searchmoves {mv}"))
+                    .await?
+            }
+            None => self.send(&format!("go depth {depth}")).await?,
+        }
+
+        let mut best: Option<ParsedInfo> = None;
+        let mut bestmove_token: Option<String> = None;
+        loop {
+            let line = self.read_line("bestmove", self.search_timeout).await?;
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("bestmove ") {
+                bestmove_token = rest.split_whitespace().next().map(str::to_owned);
+                break;
+            }
+            if trimmed == "bestmove" {
+                break;
+            }
+            if let Some(info) = parse_info_line(trimmed) {
+                let replace = match &best {
+                    None => true,
+                    Some(prev) => {
+                        info.depth > prev.depth
+                            || (info.depth == prev.depth && (!info.is_bound || prev.is_bound))
+                    }
+                };
+                if replace {
+                    best = Some(info);
+                }
+            }
+        }
+        let mut info = best.ok_or_else(|| {
+            EngineError::Protocol(format!(
+                "engine produced no score while searching {}",
+                pos.key()
+            ))
+        })?;
+        if info.pv.is_empty()
+            && let Some(token) = searchmove.map(str::to_owned).or(bestmove_token)
+            && token != "(none)"
+        {
+            info.pv.push(token);
+        }
+        Ok(info)
     }
 
     /// Chooses a single legal reply in `pos` at the given `strength`.
@@ -484,5 +686,65 @@ mod tests {
             parse_spin_bounds("option name UCI_Elo type spin default 1320 min 1320 max 3190"),
             Some((1320, 3190))
         );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn judges_a_single_move_without_multipv() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = dir.path().join("fake-judge.sh");
+        std::fs::write(
+            &script,
+            r#"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    uci) echo "id name FakeFish"; echo "uciok" ;;
+    isready) echo "readyok" ;;
+    *"MultiPV value "*)
+      case "$line" in
+        *"MultiPV value 1") ;;
+        *) echo "unexpected MultiPV > 1" >&2; exit 2 ;;
+      esac
+      ;;
+    *"go depth "*" searchmoves e1a1"*)
+      echo "info depth 10 score cp 0 pv e1a1 g8f8 a1a8 f8e7"
+      echo "bestmove e1a1"
+      ;;
+    *"go depth "*)
+      echo "info depth 10 score mate 1 pv e1e8"
+      echo "bestmove e1e8"
+      ;;
+    quit) exit 0 ;;
+  esac
+done
+"#,
+        )
+        .unwrap();
+        let mut perms = std::fs::metadata(&script).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script, perms).unwrap();
+
+        let pos = Position::from_fen("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1").unwrap();
+        let mut engine = Engine::spawn(Some(&script)).await.unwrap();
+
+        // Playing the best move takes one search and returns Best.
+        let mate = pos.parse_san("Re8#").unwrap();
+        let j_best = engine.judge_move(&pos, mate, 10).await.unwrap();
+        assert_eq!(j_best.best_san, "Re8#");
+        assert_eq!(j_best.verdict, Verdict::Best);
+        assert!(j_best.line.is_empty());
+
+        // Playing a blunder runs searchmoves and returns refutation in UCI and SAN.
+        let bad = pos.parse_san("Ra1").unwrap();
+        let j_bad = engine.judge_move(&pos, bad, 10).await.unwrap();
+        assert_eq!(j_bad.best_san, "Re8#");
+        assert_eq!(j_bad.played_san, "Ra1");
+        assert_eq!(j_bad.verdict, Verdict::Blunder);
+        assert_eq!(j_bad.line, vec!["g8f8", "a1a8", "f8e7"]);
+        assert_eq!(j_bad.line_san, vec!["Kf8", "Ra8+", "Ke7"]);
+
+        engine.quit().await;
     }
 }

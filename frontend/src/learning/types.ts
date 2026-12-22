@@ -102,7 +102,7 @@ export type DeckItem = ItemBase &
         | {
             shape: "pool";
             positions: {
-              index: number;
+              seed: number;
               id: string;
               fen: string;
               moves: string[];
@@ -123,6 +123,40 @@ export interface DeckChessPlay {
   strength: number | "full";
   moves: number;
   done: boolean;
+}
+
+export interface DeckMixPosition {
+  seed: number;
+  id: string;
+  fen: string;
+  moves: string[];
+  rating: number;
+  pool_key: string;
+  pool_title: string;
+  explanation: string;
+  skills: string[];
+}
+
+export interface DeckMixToday {
+  date: string;
+  position: DeckMixPosition;
+  done: boolean;
+}
+
+export interface DeckChessMix {
+  key: string;
+  track: TrackId;
+  title: string;
+  prompt: string;
+  minutes: number;
+  level: number;
+  rated_attempts: number;
+  positions: DeckMixPosition[];
+  today: DeckMixToday | null;
+  evaluations: Record<
+    string,
+    Record<string, { score: { cp: number } | { mate: number }; line?: string[] }>
+  >;
 }
 
 export interface DeckLessonSource {
@@ -270,6 +304,8 @@ export interface Deck {
   labs?: DeckLab[];
   /** Chess-play items in the packs, to list in their tracks. */
   chess_plays?: DeckChessPlay[];
+  /** Mixed puzzle items in the packs, to list in their tracks alongside chess-play. */
+  chess_mixes?: DeckChessMix[];
   schedules: Record<string, ItemSchedule>;
   flags: Record<string, { at: number; note: string | null }>;
   /** Where each item that's ever been retired stands. Decks saved on a device by an older

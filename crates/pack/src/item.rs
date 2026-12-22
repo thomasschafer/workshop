@@ -45,15 +45,20 @@ pub enum Kind {
     Chess,
     /// A chess position to play out against an engine.
     ChessPlay,
+    /// Mixed unlabelled puzzles drawn from every chess pool in the same pack and track.
+    ChessMix,
 }
 
 impl Kind {
     /// The track an item of this kind is in, unless it says otherwise.
     pub fn default_track(self) -> TrackId {
         match self {
-            Self::Card | Self::Lesson | Self::Lab | Self::Chess | Self::ChessPlay => {
-                TrackId::Review
-            }
+            Self::Card
+            | Self::Lesson
+            | Self::Lab
+            | Self::Chess
+            | Self::ChessPlay
+            | Self::ChessMix => TrackId::Review,
             Self::MentalMaths => TrackId::MentalMaths,
             Self::Probability => TrackId::Probability,
             Self::Coding | Self::Reading | Self::Codebase => TrackId::Coding,
@@ -75,7 +80,7 @@ impl Kind {
             Self::Reading => 2,
             Self::Probability => 3,
             Self::Lesson => 4,
-            Self::ChessPlay => 5,
+            Self::ChessPlay | Self::ChessMix => 5,
             Self::Coding | Self::Codebase => 20,
             Self::Design => 30,
             Self::Lab => 40,
@@ -153,6 +158,7 @@ impl Kind {
             Self::Lab => &[("Setup", true), ("Explain", true), ("Explain answer", true)],
             Self::Chess => &[("Explanation", true), ("Hint", false)],
             Self::ChessPlay => &[("Explanation", true), ("Hint", false)],
+            Self::ChessMix => &[],
         }
     }
 }
@@ -208,6 +214,7 @@ pub enum Content {
     Lab(Lab),
     Chess(Chess),
     ChessPlay(ChessPlay),
+    ChessMix,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -459,9 +466,12 @@ impl Item {
                 "a lab is listed in its track's practice screen, so it can't be in the {track} track"
             ));
         }
-        if common.kind == Kind::ChessPlay && !matches!(track, TrackId::Review | TrackId::Pack(_)) {
+        if matches!(common.kind, Kind::ChessPlay | Kind::ChessMix)
+            && !matches!(track, TrackId::Review | TrackId::Pack(_))
+        {
             return Err(format!(
-                "a chess-play item can only be in the review track or a pack's own track, not {track}"
+                "a {} item can only be in the review track or a pack's own track, not {track}",
+                kind_name(common.kind)
             ));
         }
         if common.minutes == Some(0) {
@@ -687,6 +697,14 @@ impl Item {
                     }
                     Content::ChessPlay(ChessPlay::new(fields, explanation, hint)?)
                 }
+                Kind::ChessMix => {
+                    kind_fields
+                        .try_into::<NoFields>()
+                        .map_err(|err| err.to_string())?;
+                    validate_chess_blocks(&prompt)
+                        .map_err(|err| format!("in the prompt: {err}"))?;
+                    Content::ChessMix
+                }
                 Kind::Lesson | Kind::Lab => unreachable!("handled above"),
             };
             (prompt, content)
@@ -801,11 +819,18 @@ fn split_sections(body: &str, kind: Kind) -> Result<(String, BTreeMap<String, St
             let heading = heading.trim().to_owned();
             if !kind.sections().iter().any(|(name, _)| *name == heading) {
                 let allowed: Vec<_> = kind.sections().iter().map(|(name, _)| *name).collect();
-                return Err(format!(
-                    "a {} item can't have a section called {heading:?}; it can have {}",
-                    kind_name(kind),
-                    allowed.join(", ")
-                ));
+                return Err(if allowed.is_empty() {
+                    format!(
+                        "a {} item can't have `## ` sections (found {heading:?})",
+                        kind_name(kind)
+                    )
+                } else {
+                    format!(
+                        "a {} item can't have a section called {heading:?}; it can have {}",
+                        kind_name(kind),
+                        allowed.join(", ")
+                    )
+                });
             }
             if sections.contains_key(&heading) {
                 return Err(format!("the {heading:?} section is there twice"));
@@ -902,6 +927,7 @@ pub(crate) fn kind_name(kind: Kind) -> &'static str {
         Kind::Lab => "lab",
         Kind::Chess => "chess",
         Kind::ChessPlay => "chess-play",
+        Kind::ChessMix => "chess-mix",
     }
 }
 

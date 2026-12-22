@@ -697,6 +697,7 @@ async fn approve_rejects_unparsed_item_and_cleans_up_written_files() {
             reason: Some("needs review".to_owned()),
             items: Vec::new(),
             linked: Vec::new(),
+            chess_evaluations: None,
         },
     };
     s.desk.enqueue(vec![queued]).unwrap();
@@ -762,6 +763,7 @@ async fn approve_restores_draft_and_cleans_up_files_when_commit_fails() {
             reason: Some("needs review".to_owned()),
             items: Vec::new(),
             linked: Vec::new(),
+            chess_evaluations: None,
         },
     };
     s.desk.enqueue(vec![queued]).unwrap();
@@ -1766,4 +1768,73 @@ async fn standing_notes_and_question_choices_and_dismissal_work_end_to_end() {
             .unwrap()
             .told
     );
+}
+
+#[tokio::test]
+async fn land_merges_accepted_chess_evaluations_in_the_same_commit() {
+    let s = setup();
+    let fen = "7k/8/8/8/8/8/P7/K7 w - - 0 1";
+    let pos = workshop_chess::Position::from_fen(fen).unwrap();
+    let mut new_evals = workshop_chess::Evaluations::new("FakeFish", 16);
+    let mut map = workshop_chess::PositionEval::new();
+    for mv in pos.legal_moves() {
+        let uci = mv.uci();
+        let score = if uci == "a2a4" {
+            workshop_chess::Score::Cp(400)
+        } else {
+            workshop_chess::Score::Cp(0)
+        };
+        map.insert(
+            uci,
+            workshop_chess::MoveEval {
+                score,
+                line: Vec::new(),
+            },
+        );
+    }
+    new_evals.positions.insert(pos.key(), map);
+
+    let item_path = "items/chess/author-pawn-push.md";
+    let mut files = std::collections::BTreeMap::new();
+    files.insert(
+        item_path.to_owned(),
+        format!(
+            "+++\nkind = \"chess\"\ntrack = \"chess\"\nskills = [\"chess.endgames\"]\nfen = \"{fen}\"\nmoves = [\"a4\"]\ngoal = \"best\"\n+++\nPush the pawn.\n\n## Explanation\n\n`1.a4` advances.\n"
+        ),
+    );
+    let written = workshop_author::Written {
+        path: item_path.to_owned(),
+        id: "author-pawn-push".to_owned(),
+        label: "Push the pawn".to_owned(),
+        skills: vec!["chess.endgames".to_owned()],
+        files,
+        from_draft: None,
+        transcript: Vec::new(),
+        reason: None,
+        items: Vec::new(),
+        linked: Vec::new(),
+        chess_evaluations: None,
+    };
+
+    let (commit, clashing, _) = land(&s.pack, &[written], &[], Some(&new_evals))
+        .await
+        .unwrap();
+    assert!(clashing.is_empty());
+    let hash = commit.expect("should commit to git repo");
+    let files_in_commit =
+        crate::workspace::git(&s.pack, &["show", "--pretty=format:", "--name-only", &hash])
+            .await
+            .unwrap();
+    assert!(files_in_commit.contains(item_path), "{files_in_commit}");
+    assert!(
+        files_in_commit.contains(workshop_pack::EVALUATIONS_FILE),
+        "{files_in_commit}"
+    );
+    let merged = workshop_chess::Evaluations::from_json_str(
+        &std::fs::read_to_string(s.pack.join(workshop_pack::EVALUATIONS_FILE)).unwrap(),
+    )
+    .unwrap();
+    assert!(merged.positions.contains_key(&pos.key()));
+    // Existing sample pack evaluations were preserved.
+    assert!(merged.positions.len() > 1);
 }

@@ -1,6 +1,8 @@
 mod aoc;
 mod author;
 mod calendar;
+mod chess_games;
+mod chess_play;
 mod code_review;
 mod coding;
 mod commands;

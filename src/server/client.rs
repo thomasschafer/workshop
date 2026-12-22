@@ -33,6 +33,8 @@ pub(super) struct Bootstrap {
     commit_after_star: bool,
     /// Whether Whisper on the server is ready to hear dictation.
     server_dictation: bool,
+    /// Whether a UCI chess engine is available for playing against the engine and game import.
+    has_chess_engine: bool,
     /// Where solutions are saved, as shown to the user.
     solutions_dir: String,
     /// The private leaderboard shown, if one is chosen.
@@ -123,6 +125,7 @@ pub(super) async fn bootstrap(State(app): State<Shared>) -> ApiResult<Bootstrap>
             }
             ready
         },
+        has_chess_engine: app.chess_engine.available(),
         needs_setup: !app.aoc.has_session()
             || models::options(&app.config)
                 .iter()

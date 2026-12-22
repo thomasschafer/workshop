@@ -540,6 +540,7 @@ mod tests {
             reason: None,
             items: Vec::new(),
             linked: Vec::new(),
+            chess_evaluations: None,
         };
         let last = |report: Option<workshop_author::Report>, error: Option<&str>| LastRun {
             started_at: 0,

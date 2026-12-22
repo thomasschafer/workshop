@@ -103,6 +103,10 @@ pub struct App {
     pub(super) replies: super::replies::Replies,
     /// Background prefetch jobs for saving a year's AoC puzzles offline.
     pub(super) year_cache: std::sync::Mutex<BTreeMap<u16, YearCacheState>>,
+    /// Single UCI chess engine for playing against the engine, started on first use.
+    pub(super) chess_engine: crate::chess_play::PlayEngine,
+    /// Importing and analysing the learner's own chess games into `data_dir/chess-games/`.
+    pub(super) chess_games: crate::chess_games::ChessGames,
 }
 
 pub(super) type Shared = Arc<App>;
@@ -183,6 +187,12 @@ impl App {
             follow_ups_locks: std::sync::Mutex::default(),
             replies: super::replies::Replies::default(),
             year_cache: std::sync::Mutex::new(BTreeMap::new()),
+            chess_engine: crate::chess_play::PlayEngine::new(config.chess.engine.clone()),
+            chess_games: crate::chess_games::ChessGames::new(
+                paths.data_dir.clone(),
+                config.chess.engine.clone(),
+                config.learning.clone(),
+            ),
             config,
             paths,
             gate: Arc::new(workshop_auth::Gate::new(token, PUBLIC_ASSETS)),

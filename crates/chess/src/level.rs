@@ -4,8 +4,22 @@
 //! to 400..=2800. Target puzzle difficulty is about 100 points below the learner's level so most
 //! positions are solved.
 
+use sha2::{Digest, Sha256};
+
 /// Starting estimate for a learner with no rated attempts yet.
 pub const INITIAL_LEVEL: f64 = 1000.0;
+
+/// Bitmask for a 52-bit puzzle seed (`0..2^52`), safe as an exact JavaScript number and SQLite
+/// signed 64-bit integer.
+const PUZZLE_SEED_MASK: u64 = (1u64 << 52) - 1;
+
+/// Stable 52-bit hash of a puzzle's `id`, recorded as an attempt's `seed` so editing a pool
+/// keeps history and values stay exact in JavaScript numbers.
+pub fn puzzle_seed(id: &str) -> u64 {
+    let digest = Sha256::digest(id.as_bytes());
+    let raw = u64::from_be_bytes(digest[..8].try_into().expect("sha256 has 32 bytes"));
+    raw & PUZZLE_SEED_MASK
+}
 
 /// Lowest possible estimated level.
 pub const MIN_LEVEL: f64 = 400.0;
@@ -106,5 +120,16 @@ mod tests {
         ];
         assert_eq!(estimate(&wins), MAX_LEVEL);
         assert_eq!(target_rating(MAX_LEVEL), 2700);
+    }
+
+    #[test]
+    fn puzzle_seed_is_stable_and_fits_in_52_bits() {
+        let max_52 = (1u64 << 52) - 1;
+        let a = puzzle_seed("br-1");
+        let b = puzzle_seed("br-2");
+        assert_eq!(a, puzzle_seed("br-1"));
+        assert_ne!(a, b);
+        assert!(a <= max_52);
+        assert!(b <= max_52);
     }
 }

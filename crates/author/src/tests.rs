@@ -151,6 +151,7 @@ where
         &dir.join("work"),
         fake,
         &NoPrograms,
+        &NoChessEngine,
         &Brief {
             notes: Some("Short items only for now.".to_owned()),
             lesson_requests: Vec::new(),
@@ -642,6 +643,7 @@ async fn writes_lesson_bundle_counts_as_one_towards_cap_and_links_existing_items
         &dir.path().join("work"),
         &fake,
         &NoPrograms,
+        &NoChessEngine,
         &brief,
         limits,
         &|_| {},
@@ -930,4 +932,173 @@ async fn parses_questions_with_and_without_choices() {
     ];
     assert_eq!(asked, expected);
     assert_eq!(report.questions, expected);
+}
+
+struct FakeChessAnalyser {
+    best_uci: &'static str,
+}
+
+impl ChessAnalyser for FakeChessAnalyser {
+    fn available(&self) -> bool {
+        true
+    }
+
+    fn analyse<'a>(
+        &'a self,
+        copy: &'a Path,
+        positions: &'a BTreeMap<String, workshop_chess::Position>,
+    ) -> std::pin::Pin<Box<dyn Future<Output = Result<workshop_chess::Evaluations>> + Send + 'a>>
+    {
+        let best_uci = self.best_uci;
+        Box::pin(async move {
+            let eval_path = copy.join(EVALUATIONS_FILE);
+            let mut evals = std::fs::read_to_string(&eval_path)
+                .ok()
+                .and_then(|s| workshop_chess::Evaluations::from_json_str(&s).ok())
+                .unwrap_or_else(|| workshop_chess::Evaluations::new("FakeFish", 16));
+            for (key, pos) in positions {
+                let mut map = workshop_chess::PositionEval::new();
+                for mv in pos.legal_moves() {
+                    let uci = mv.uci();
+                    let score = if uci == best_uci {
+                        workshop_chess::Score::Mate(1)
+                    } else {
+                        workshop_chess::Score::Cp(0)
+                    };
+                    map.insert(
+                        uci,
+                        workshop_chess::MoveEval {
+                            score,
+                            line: Vec::new(),
+                        },
+                    );
+                }
+                evals.positions.insert(key.clone(), map);
+            }
+            std::fs::write(&eval_path, evals.to_json_string()?)?;
+            Ok(evals)
+        })
+    }
+}
+
+#[tokio::test]
+async fn chess_authoring_rejects_disallowed_kinds_skips_without_engine_and_renders_board() {
+    let dir = tempfile::tempdir().unwrap();
+    let pack_dir = pack(dir.path());
+
+    // 1. Disallowed chess kinds (chess-play, chess-mix, pool) are dropped; without an engine a
+    // chess line is left out as unable to be checked here.
+    let fake_no_engine = Fake::new(
+        |copy, _, turn| {
+            if turn == 0 {
+                std::fs::write(
+                    copy.join("items/play.md"),
+                    "+++\nkind = \"chess-play\"\nskills = [\"dice.sums\"]\nfen = \"6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1\"\nside = \"white\"\naim = \"win\"\nstrength = 1200\nmoves = 10\n+++\nWin.\n\n## Explanation\n\nDeliver mate.\n",
+                )
+                .unwrap();
+                std::fs::write(
+                    copy.join("items/mix.md"),
+                    "+++\nkind = \"chess-mix\"\nskills = [\"dice.sums\"]\n+++\nMixed.\n",
+                )
+                .unwrap();
+                std::fs::create_dir_all(copy.join("items/pool")).unwrap();
+                std::fs::write(
+                    copy.join("items/pool/positions.csv"),
+                    "id,fen,moves,rating\n\
+                     p1,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d2 e1e8,800\n\
+                     p2,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d3 e1e8,900\n\
+                     p3,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d4 e1e8,1000\n\
+                     p4,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d5 e1e8,1100\n\
+                     p5,3r2k1/5ppp/8/8/8/8/5PPP/4R1K1 b - - 0 1,d8d6 e1e8,1200\n",
+                )
+                .unwrap();
+                std::fs::write(
+                    copy.join("items/pool/item.md"),
+                    "+++\nkind = \"chess\"\nskills = [\"dice.sums\"]\npool = \"positions.csv\"\n+++\nPool.\n\n## Explanation\n\nPattern.\n",
+                )
+                .unwrap();
+                std::fs::write(
+                    copy.join("items/mate.md"),
+                    "+++\nkind = \"chess\"\nskills = [\"dice.sums\"]\nfen = \"6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1\"\nmoves = [\"Re8#\"]\ngoal = \"best\"\n+++\nMate in one.\n\n## Explanation\n\n`Re8#` mates.\n",
+                )
+                .unwrap();
+            }
+            r#"{"items": [], "questions": []}"#.to_owned()
+        },
+        |_, _| agrees(),
+    );
+    let report = super::run(
+        &pack_dir,
+        &dir.path().join("work-no-engine"),
+        &fake_no_engine,
+        &NoPrograms,
+        &NoChessEngine,
+        &Brief::default(),
+        LIMITS,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert!(report.accepted.is_empty());
+    let reasons: BTreeMap<&str, &str> = report
+        .dropped
+        .iter()
+        .map(|d| (d.path.as_str(), d.reason.as_deref().unwrap_or("")))
+        .collect();
+    assert!(reasons["items/play.md"].contains("chess-play"));
+    assert!(reasons["items/mix.md"].contains("chess-mix"));
+    assert!(reasons["items/pool/item.md"].contains("chess pools"));
+    assert!(reasons["items/mate.md"].contains("no chess engine"));
+
+    // 2. With a chess analyser: writer's mistake (`Ra1` instead of `Re8#`) is analysed and sent
+    // back in fix round; after fixing, reviewer receives ASCII board, piece list and legal moves
+    // in SAN, and accepted evaluations are returned.
+    let fake_with_engine = Fake::new(
+        |copy, prompt, turn| {
+            if turn == 0 {
+                std::fs::write(
+                    copy.join("items/mate.md"),
+                    "+++\nkind = \"chess\"\nskills = [\"dice.sums\"]\nfen = \"6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1\"\nmoves = [\"Ra1\"]\ngoal = \"best\"\n+++\nMate in one.\n\n## Explanation\n\n`Ra1` wins.\n",
+                )
+                .unwrap();
+            } else {
+                assert!(prompt.contains("not Best"), "{prompt}");
+                std::fs::write(
+                    copy.join("items/mate.md"),
+                    "+++\nkind = \"chess\"\nskills = [\"dice.sums\"]\nfen = \"6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - - 0 1\"\nmoves = [\"Re8#\"]\ngoal = \"best\"\n+++\nMate in one.\n\n## Explanation\n\n`Re8#` mates.\n",
+                )
+                .unwrap();
+            }
+            r#"{"items": [{"path": "items/mate.md", "from_draft": null}], "questions": []}"#
+                .to_owned()
+        },
+        |prompt, n| {
+            assert!(prompt.contains("8 | . . . . . . k ."), "{prompt}");
+            assert!(prompt.contains("Rook on e1"), "{prompt}");
+            assert!(prompt.contains("Legal moves:"), "{prompt}");
+            assert!(prompt.contains("Re8#"), "{prompt}");
+            if n == 0 { solved("Re8#") } else { agrees() }
+        },
+    );
+    let analyser = FakeChessAnalyser { best_uci: "e1e8" };
+    let report = super::run(
+        &pack_dir,
+        &dir.path().join("work-with-engine"),
+        &fake_with_engine,
+        &NoPrograms,
+        &analyser,
+        &Brief::default(),
+        LIMITS,
+        &|_| {},
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.accepted.len(), 1, "{report:#?}");
+    assert!(report.put_back.is_empty(), "{:?}", report.put_back);
+    let evals = report.chess_evaluations.expect("evaluations returned");
+    assert!(
+        evals
+            .positions
+            .contains_key("6k1/5ppp/8/8/8/8/5PPP/4R1K1 w - -")
+    );
 }

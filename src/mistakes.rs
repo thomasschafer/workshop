@@ -19,7 +19,7 @@ const FOCUS_SKILLS: usize = 3;
 
 /// The mistake a wrong attempt shows, if it was one: a wrong answer, a card forgotten, or a
 /// coding problem that couldn't be recalled.
-pub fn from_attempt(item: &Item, attempt: &Attempt) -> Option<NewMistake> {
+pub fn from_attempt(packs: &[Pack], item: &Item, attempt: &Attempt) -> Option<NewMistake> {
     if attempt.rating != Rating::Again {
         return None;
     }
@@ -98,17 +98,51 @@ pub fn from_attempt(item: &Item, attempt: &Attempt) -> Option<NewMistake> {
             "Fell short of the position's aim".to_owned(),
             Some("wrong-approach"),
         ),
+        Content::ChessMix => match response {
+            None => ("Missed the chess move".to_owned(), Some("concept-gap")),
+            Some(given) => (format!("Played {given:?}"), Some("wrong-approach")),
+        },
         Content::Lesson(_) => return None,
+    };
+    let mistake_item = match &item.content {
+        Content::ChessMix => mix_pool_key(packs, &attempt.item, item, attempt.seed)
+            .unwrap_or_else(|| attempt.item.clone()),
+        _ => attempt.item.clone(),
     };
     Some(NewMistake {
         id: format!("attempt-{}", attempt.id),
-        item: attempt.item.clone(),
+        item: mistake_item,
         at: attempt.answered_at,
         source: MistakeSource::Answer,
         attempt: Some(attempt.id.clone()),
         detail,
         suggested: suggested.map(str::to_owned),
     })
+}
+
+/// Finds the `pack/pool` key of the pool in the same pack and track that owns the position with
+/// `seed`, so a mistake in a `chess-mix` is logged under that pool's skills.
+fn mix_pool_key(
+    packs: &[Pack],
+    mix_key: &str,
+    mix_item: &Item,
+    seed: Option<u64>,
+) -> Option<String> {
+    let seed = seed?;
+    let pack_id = mix_key.split_once('/')?.0;
+    let pack = packs.iter().find(|p| p.manifest.id == pack_id)?;
+    for other in &pack.items {
+        if other.track != mix_item.track {
+            continue;
+        }
+        if let Content::Chess(chess) = &other.content
+            && let workshop_pack::ChessShape::Pool(pool) = &chess.shape
+            && pool.positions.iter().any(|p| p.seed() == seed)
+        {
+            return Some(format!("{pack_id}/{}", other.id));
+        }
+    }
+    None
 }
 
 /// What a wrong numeric answer was, and the kind of mistake it looks like.
@@ -344,9 +378,11 @@ mod tests {
     #[test]
     fn finds_mistakes_in_wrong_answers() {
         let pack = Pack::sample();
-        let item = |id: &str| pack.item(id).unwrap();
+        let packs = [pack];
+        let item = |id: &str| packs[0].item(id).unwrap();
         assert!(
             from_attempt(
+                &packs,
                 item("two-dice-seven"),
                 &attempt("two-dice-seven", Rating::Good, Some("1/6"), None)
             )
@@ -354,6 +390,7 @@ mod tests {
         );
 
         let wrong = from_attempt(
+            &packs,
             item("two-dice-seven"),
             &attempt("two-dice-seven", Rating::Again, Some("1/36"), None),
         )
@@ -368,6 +405,7 @@ mod tests {
         assert_eq!(wrong.suggested.as_deref(), Some("concept-gap"));
 
         let unknown = from_attempt(
+            &packs,
             item("two-dice-seven"),
             &attempt("two-dice-seven", Rating::Again, None, None),
         )
@@ -385,6 +423,7 @@ mod tests {
             .unwrap();
         let one_out = (instance.answer + 1.0).to_string();
         let slip = from_attempt(
+            &packs,
             template,
             &attempt("times-eleven", Rating::Again, Some(&one_out), Some(7)),
         )
@@ -392,6 +431,7 @@ mod tests {
         assert_eq!(slip.suggested.as_deref(), Some("off-by-one"));
 
         let card = from_attempt(
+            &packs,
             item("stable-sorting"),
             &attempt("stable-sorting", Rating::Again, None, None),
         )
@@ -399,6 +439,7 @@ mod tests {
         assert_eq!(card.detail, "Forgot it");
 
         let reading = from_attempt(
+            &packs,
             item("negative-division"),
             &attempt("negative-division", Rating::Again, Some("-4 1"), None),
         )

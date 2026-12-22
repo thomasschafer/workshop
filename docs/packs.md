@@ -96,7 +96,7 @@ prompt = "prompts/examiner-steady.md"
 
 A track's `icon` is shown beside its name. It's one of the icons the built-in tracks use, `star`, `code`, `dice`, `network`, `timer`, `sigma` and `history`, or one of `layers`, `approximately`, `book`, `chart`, `flask`, `languages`, `lightbulb`, `puzzle`, `radical` and `shapes`. Without one, a pack's track has `layers`.
 
-A pack's track can hold cards, mental maths, probability questions, code to read, coding problems, chess items, chess-play positions, lessons and labs. Its short items are practised one after another, as in the built-in tracks, and once there's nothing left to practise for now its lessons, labs, chess-play positions and coding problems are listed, the problems worked through in steps and reviewed with twists as the Coding track's are. Design prompts are only worked through in the System design track, so they can't be in a pack's own.
+A pack's track can hold cards, mental maths, probability questions, code to read, coding problems, chess items, chess-play positions, mixed puzzle items, lessons and labs. Its short items are practised one after another, as in the built-in tracks, and once there's nothing left to practise for now its lessons, labs, chess-play positions, mixed puzzle items and coding problems are listed, the problems worked through in steps and reviewed with twists as the Coding track's are. Design prompts are only worked through in the System design track, so they can't be in a pack's own.
 
 `continue = false` keeps a track to itself, for something to practise only when you choose to, such as a language you're picking up on the side. Its items are only offered when you open the track: Continue never picks them, even when you've got a while, and they aren't made into timed rounds. It has daily limits of its own, the same size as `daily_reviews`, `daily_new` and `daily_lessons` under `[learning]`, so practising it doesn't use up the rest's, and the rest doesn't use up its. Its time doesn't count towards the week's target either. Its items are scheduled, and their mistakes and progress towards goals recorded, as any others are. Without it, a track is in Continue, as the built-in ones are.
 
@@ -139,13 +139,13 @@ Every item can have:
 
 | Field | |
 | --- | --- |
-| `kind` | `card`, `mental-maths`, `probability`, `coding`, `codebase`, `reading`, `design`, `lesson`, `lab`, `chess` or `chess-play`. Required. |
+| `kind` | `card`, `mental-maths`, `probability`, `coding`, `codebase`, `reading`, `design`, `lesson`, `lab`, `chess`, `chess-play` or `chess-mix`. Required. |
 | `skills` | The skills it practises, from `pack.toml`. Required. |
 | `id` | Lowercase letters and digits, in words joined by hyphens. Defaults to the file's name, or the directory's for an `item.md`. Your history is kept by id, so changing it starts the item afresh. |
 | `title` | What it's called in lists, if not the start of its prompt. |
-| `track` | A built-in track (`review`, `mental-maths`, `probability`, `coding`, `system-design`) or one of the pack's. Defaults to the pack's `track`, if it has one, and otherwise by kind: work in a codebase is in the Coding track, and lessons, labs, chess items and chess-play positions are in the Review track. |
+| `track` | A built-in track (`review`, `mental-maths`, `probability`, `coding`, `system-design`) or one of the pack's. Defaults to the pack's `track`, if it has one, and otherwise by kind: work in a codebase is in the Coding track, and lessons, labs, chess items, chess-play positions and chess-mix items are in the Review track. |
 | `source` | Where it came from, in your own words, such as for questions imported from elsewhere. Workshop shows it but doesn't interpret it. |
-| `minutes` | Roughly how long it takes. Defaults by kind (1 for chess, 4 for a lesson, 5 for chess-play, 40 for a lab). A timed round of it lasts this long, and at least 10 minutes. |
+| `minutes` | Roughly how long it takes. Defaults by kind (1 for chess, 4 for a lesson, 5 for chess-play and chess-mix, 40 for a lab). A timed round of it lasts this long, and at least 10 minutes. |
 | `difficulty` | How hard it is, from 1, a warm-up, through 3, typical of its kind, to 5, among the hardest of its kind. Optional, and most useful for coding problems: the author writes new problems at the difficulty each skill has reached (see [docs/author.md](author.md)), and takes a problem without one as 3. |
 | `lesson` | Optional, for short items (`card`, `mental-maths`, `probability`, `reading` and `chess`): the id of the lesson in this pack that teaches it. A lab can name one too, as a lesson to do first (see [Labs](#labs)). The item waits to be offered as new until the learner's next day after that lesson is first done, offers "Teach me" before it's answered, and offers "Revisit the lesson" after two consecutive lapses. |
 | `segment` | Optional, with `lesson`: the segment of that lesson that covers the item, counting from 1. When "Teach me" is used after the lesson has been done, or "Revisit the lesson" is chosen after two lapses, Workshop opens just this segment and its check instead of the whole lesson. |
@@ -834,8 +834,24 @@ Black's queen just stepped to c8. Find the winning tactic for White.
 Look for a square that attacks both the king and the queen.
 ```
 
-- **A question about a position**: `fen`, optional `setup` (SAN), `choices` (two to five) and `answer` (counting from 1), with `## Explanation` (required).
-- **A pool of positions sharing one pattern**: `pool = "positions.csv"` in the item's directory (an `item.md` directory), with header `id,fen,moves,rating`, where `moves` are space-separated UCI moves starting with the opponent's setup move and ending on the learner's (the Lichess puzzle format), at least 5 positions, and `## Explanation` about the pattern. Its goal is always `"best"`. Each attempt draws a position and records its 0-based index as the attempt's `seed`.
+- **A question about a position**: `fen`, optional `setup` (SAN), `choices` (two to five) and `answer` (counting from 1), with `## Explanation` (required). Any choice that reads as a SAN move must be legal in the position; if every choice is a move, the position is evaluated in `chess-evaluations.json`, the answer must be Best or Good, and every other choice must be worse than Good.
+- **A pool of positions sharing one pattern**: `pool = "positions.csv"` in the item's directory (an `item.md` directory), with header `id,fen,moves,rating`, where `moves` are space-separated UCI moves starting with the opponent's setup move and ending on the learner's (the Lichess puzzle format), at least 5 positions, and `## Explanation` about the pattern. Its goal is always `"best"`. Each attempt draws a position and records a stable 52-bit hash of its `id` as the attempt's `seed`, so editing a pool keeps history. No two pool puzzles in a pack may share a seed hash.
+
+### Mixed puzzles (`chess-mix`)
+
+Draws unlabelled positions from every `chess` pool in the same pack and track (`kind = "chess-mix"`), so the learner has to spot the pattern without knowing which pool it came from. Not short; listed on its track's screen as `chess-play` is; never scheduled, and left out of skill mastery and coverage. Front matter takes the common fields only, with no `## ` sections: the prompt describes what the mix covers.
+
+```markdown
++++
+kind = "chess-mix"
+title = "Mixed chess puzzles"
+track = "chess"
+skills = ["chess.tactics"]
++++
+Unlabelled positions drawn from every puzzle pool in the Chess track.
+```
+
+The deck provides the learner's level (counted from the first attempt at each distinct rated position), how many rated attempts it rests on, the next 20 positions nearest the target rating and not yet seen in any pool or mix (then the least recently solved), interleaved so no two in a row come from one pool where that can be helped, each carrying its pool's title, explanation and skills to show afterwards, plus evaluations. It also picks one `today` position for the learner's local day, fixed all day even as the level moves, and whether it has been done. Attempts are recorded against the mix's key with the position's `seed` and count towards the level; mistakes are logged under the skills of the pool the position came from.
 
 ### Playing against the engine (`chess-play`)
 
@@ -862,7 +878,7 @@ Fields: `fen`, `side` (`"white"` or `"black"`), `aim` (`"win"`, `"draw"` or `"so
 
 ### Chess evaluations (`chess-evaluations.json`)
 
-Every position where the learner moves — in `chess` lines, `chess` pools and lesson move checks — has its legal moves pre-evaluated in `chess-evaluations.json` at the pack's root, written by an external UCI engine such as Stockfish:
+Every position where the learner moves — in `chess` lines, all-move `chess` questions, `chess` pools and lesson move checks — has its legal moves pre-evaluated in `chess-evaluations.json` at the pack's root, written by an external UCI engine such as Stockfish:
 
 ```sh
 workshop pack analyse ~/my-pack [--depth 16] [--jobs 4]
@@ -870,7 +886,7 @@ workshop pack analyse ~/my-pack [--depth 16] [--jobs 4]
 
 `workshop pack analyse` evaluates missing positions (at depth 16 by default), keeps valid existing ones, drops unused positions, and saves after each position so it can be stopped and resumed. For each move rated an Inaccuracy or worse, it stores the punishing reply line of at most 4 plies in UCI notation. Keys are sorted and each position sits on one line so diffs stay readable.
 
-`workshop pack check` needs no engine. It verifies every FEN is legal, every move is legal and unambiguous, pools and chess blocks are well formed, and `chess-evaluations.json` has every learner-move position with exact legal moves and no unused entries: for `"best"`, the line's move must be Best and at most 3 legal moves may be Best; for `"idea"`, the line's and accepted moves must be Best or Good unless `gambit = true`; for `"sound"`, the line's move must be Best or Good; pool positions are checked as `"best"`, dropping none silently. Missing or stale evaluations fail the check and name `workshop pack analyse`.
+`workshop pack check` needs no engine. It verifies every FEN is legal, every move is legal and unambiguous, pools and chess blocks are well formed, no two pool puzzles in a pack share a seed hash, every `chess-mix` has at least one pool in the same track, and `chess-evaluations.json` has every learner-move position with exact legal moves and no unused entries: for `"best"`, the line's move must be Best and at most 3 legal moves may be Best; for `"idea"`, the line's and accepted moves must be Best or Good unless `gambit = true`; for `"sound"`, the line's move must be Best or Good; all-move questions need a Best or Good answer and distractors worse than Good; pool positions are checked as `"best"`, dropping none silently. It also checks that moves written in backticks in chess prompts, explanations, hints, choices and chess lessons are legal for either side in some position the item shows (or one ply after one of those), warning rather than failing for a pool's explanation. Missing or stale evaluations fail the check and name `workshop pack analyse`.
 
 ## Timed rounds
 

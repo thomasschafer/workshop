@@ -4,6 +4,7 @@
 
 mod author;
 mod bench;
+mod chess;
 mod client;
 mod coding;
 mod design;
@@ -61,6 +62,10 @@ pub fn router(app: Shared) -> Router {
         .route("/home", get(home::home))
         .route("/learning/deck", get(learning::deck))
         .route("/learning/sync", post(learning::sync))
+        .route("/chess/move", post(chess::play_move))
+        .route("/chess/games", get(chess::games_status))
+        .route("/chess/games/import", post(chess::import_games))
+        .route("/chess/games/lichess", post(chess::import_lichess))
         .route("/sync", post(sync::sync))
         .route("/mistakes", get(mistakes::mistakes))
         .route("/goals", get(mistakes::goals))

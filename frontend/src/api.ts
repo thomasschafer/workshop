@@ -83,6 +83,8 @@ export interface Bootstrap {
   commit_after_star: boolean;
   /** Whether Whisper on the server is ready to hear dictation. */
   server_dictation: boolean;
+  /** Whether a UCI chess engine is available on the server. */
+  has_chess_engine?: boolean;
   /** Where solutions are saved, as shown to the user. */
   solutions_dir: string;
   /** The private leaderboard shown, if one is chosen. */

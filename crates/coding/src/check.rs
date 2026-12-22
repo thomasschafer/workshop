@@ -64,7 +64,8 @@ impl workshop_pack::Programs for Checker {
                 | Content::Lesson(_)
                 | Content::Lab(_)
                 | Content::Chess(_)
-                | Content::ChessPlay(_) => Ok(Verdict::Passed("has no programs to run".to_owned())),
+                | Content::ChessPlay(_)
+                | Content::ChessMix => Ok(Verdict::Passed("has no programs to run".to_owned())),
             };
             checked.unwrap_or_else(|err| Verdict::Failed(format!("{err:#}")))
         })

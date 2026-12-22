@@ -38,6 +38,29 @@ pub fn load(config: &LearningConfig) -> Result<Vec<Pack>> {
     Ok(packs)
 }
 
+/// Loads the configured packs (plus the sample pack if applicable) and appends the generated
+/// `chess-games/` pack from `data_dir` once it has at least one item. Never used for editing or
+/// authoring packs.
+pub fn load_with_generated(config: &LearningConfig, data_dir: &Path) -> Result<Vec<Pack>> {
+    let mut packs = load(config)?;
+    let games_dir = data_dir.join(crate::chess_games::CHESS_GAMES_DIR);
+    if games_dir.join("pack.toml").is_file() {
+        match Pack::load(&games_dir) {
+            Ok(pack)
+                if !pack.items.is_empty()
+                    && !packs.iter().any(|p| p.manifest.id == pack.manifest.id) =>
+            {
+                packs.push(pack);
+            }
+            Ok(_) => {}
+            Err(err) => {
+                tracing::warn!("ignoring unreadable chess-games pack: {err:#}");
+            }
+        }
+    }
+    Ok(packs)
+}
+
 /// Whether the sample pack is learnt from: when there's no other, or as well as the others.
 fn with_sample(config: &LearningConfig) -> bool {
     config.packs.is_empty() || config.sample_pack

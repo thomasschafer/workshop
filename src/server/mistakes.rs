@@ -12,7 +12,7 @@ use crate::mistakes::Log;
 
 pub(super) async fn mistakes(State(app): State<Shared>, Query(at): Query<Where>) -> ApiResult<Log> {
     let clock = at.clock()?;
-    let packs = crate::packs::load(&app.config.learning)?;
+    let packs = crate::packs::load_with_generated(&app.config.learning, &app.paths.data_dir)?;
     let mistakes = app.learning.store().mistakes(0)?;
     Ok(Json(crate::mistakes::log(&packs, mistakes, clock.now)))
 }
@@ -42,7 +42,7 @@ pub(super) async fn tag(
     Query(at): Query<Where>,
     Json(tag): Json<Tag>,
 ) -> ApiResult<Log> {
-    let packs = crate::packs::load(&app.config.learning)?;
+    let packs = crate::packs::load_with_generated(&app.config.learning, &app.paths.data_dir)?;
     if let Some(error_type) = &tag.error_type
         && !crate::mistakes::error_types(&packs)
             .iter()
