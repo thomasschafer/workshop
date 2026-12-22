@@ -40,7 +40,7 @@ A tutor gives hints that don't give the problem away, through your discussion mo
 
 ## Chess
 
-A track with chess items opens on its Chess screen with five sections: Today's position (a fixed daily puzzle at your level, marked done once solved), Learn (the ordinary practice flow of lessons, due reviews and new items), Puzzles (an endless unlabelled mix across patterns showing your estimated level once you've completed 12 rated attempts, or "Finding your level" until then), Play it out (positions to play live against an external UCI engine), and Your games (importing public games from Lichess or pasting a PGN and choosing your player name to turn key mistakes into drills).
+A track with chess items opens on its Chess screen with five sections: Today's position (a fixed daily puzzle at your level, marked done once you've tried it), Learn (the ordinary practice flow of lessons, due reviews and new items), Puzzles (an endless unlabelled mix across patterns showing your estimated level once you've completed 12 rated attempts, or "Finding your level" until then), Play it out (positions to play live against an external UCI engine), and Your games (importing public games from Lichess or pasting a PGN and choosing your player name to turn key mistakes into drills).
 
 Packs can include chess lines to play, multiple-choice questions about positions, pools of rated tactics sharing one pattern, unlabelled mixed puzzle sets (`chess-mix`), and positions to play out against an external UCI engine such as Stockfish (`chess-play`). Lessons can embed fenced ```` ```chess ```` diagrams with step-through controls and ask for a move on the board as a segment check; lessons with move checks can omit the explain step in both the lesson and "I know this".
 

@@ -133,13 +133,14 @@ export function ChessTodayScreen({
           onComplete={handleComplete}
           renderDone={(result) => {
             const solved = result.rating !== "again";
-            const nextLevel = today.done
+            const countsForLevel = !today.done && !today.seen_before;
+            const nextLevel = !countsForLevel
               ? levelBefore.level
               : stepLevel(levelBefore.level, levelBefore.ratedAttempts, pos.rating, solved);
             const delta = Math.round(nextLevel) - Math.round(levelBefore.level);
             const levelNote =
-              levelBefore.ratedAttempts + (today.done ? 0 : 1) < FINDING_LEVEL_ATTEMPTS
-                ? `Finding your level (${levelBefore.ratedAttempts + (today.done ? 0 : 1)}/${FINDING_LEVEL_ATTEMPTS})`
+              levelBefore.ratedAttempts + (countsForLevel ? 1 : 0) < FINDING_LEVEL_ATTEMPTS
+                ? `Finding your level (${levelBefore.ratedAttempts + (countsForLevel ? 1 : 0)}/${FINDING_LEVEL_ATTEMPTS})`
                 : delta === 0
                   ? `Level ${Math.round(nextLevel)} (unchanged)`
                   : `Level ${Math.round(nextLevel)} (${delta > 0 ? `+${delta}` : delta})`;
@@ -254,6 +255,9 @@ function MixRun({
   const [current, setCurrent] = useState<DeckMixPosition | null>(() =>
     nextMixPosition(mix, state.attempts, initialLevel.level, seenInRunRef.current, null),
   );
+  // Those drawn with the puzzle on screen: a sync can replace the deck part-way, with evaluations
+  // for other puzzles than this one.
+  const [evaluations, setEvaluations] = useState(mix.evaluations);
   const [beforeLevel, setBeforeLevel] = useState(initialLevel);
   const [afterLevel, setAfterLevel] = useState<{ level: number; ratedAttempts: number } | null>(
     null,
@@ -320,6 +324,7 @@ function MixRun({
     shownAt.current = Date.now();
     setRunIndex((i) => i + 1);
     setCurrent(next);
+    setEvaluations(latestMix.evaluations);
   };
 
   const displayedLevel = afterLevel ?? localChessLevel(deck, mix, state.attempts);
@@ -343,7 +348,7 @@ function MixRun({
         movesUci={current.moves.slice(1)}
         goal="best"
         side={side}
-        evaluations={mix.evaluations}
+        evaluations={evaluations}
         onComplete={handleComplete}
         renderDone={(result) => {
           const solved = result.rating !== "again";

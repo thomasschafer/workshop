@@ -143,7 +143,10 @@ export interface DeckMixPosition {
 export interface DeckMixToday {
   date: string;
   position: DeckMixPosition;
+  /** Whether it's been tried today, solved or not. */
   done: boolean;
+  /** Whether it had been tried before today, so trying it again doesn't change the level. */
+  seen_before: boolean;
 }
 
 export interface DeckChessMix {

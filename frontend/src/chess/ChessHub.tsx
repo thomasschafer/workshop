@@ -98,7 +98,7 @@ export function ChessHub({
     state.lessonSkips,
   );
 
-  const todayDone = mix ? isTodayDone(mix, state.attempts, today) : false;
+  const todayDone = mix ? isTodayDone(mix, state.attempts, today, deck.day_start) : false;
   const levelInfo = mix ? localChessLevel(deck, mix, state.attempts) : null;
 
   const learnParts: string[] = [];
@@ -144,7 +144,7 @@ export function ChessHub({
             </span>
             <p class="chess-hub-detail muted">
               {todayDone
-                ? "Solved today — tap to revisit."
+                ? "You've had today's. Tap to see it again."
                 : "One position picked for today at your level."}
             </p>
           </button>

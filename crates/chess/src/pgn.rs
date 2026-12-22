@@ -19,6 +19,8 @@ pub enum PgnError {
     UnterminatedVariation(usize),
     #[error("unexpected `)` outside a variation at byte {0}")]
     UnexpectedCloseParen(usize),
+    #[error("unexpected `}}` outside a comment at byte {0}")]
+    UnexpectedCloseBrace(usize),
 }
 
 /// One parsed PGN game: its header tags, mainline SAN moves and termination marker.
@@ -152,6 +154,9 @@ pub fn parse(input: &str) -> Result<Vec<PgnGame>, PgnError> {
         if bytes[i] == b')' {
             return Err(PgnError::UnexpectedCloseParen(i));
         }
+        if bytes[i] == b'}' {
+            return Err(PgnError::UnexpectedCloseBrace(i));
+        }
         // Tag pair `[Name "Value"]`.
         if bytes[i] == b'[' {
             if in_movetext {
@@ -172,6 +177,7 @@ pub fn parse(input: &str) -> Result<Vec<PgnGame>, PgnError> {
         {
             i += 1;
         }
+        assert!(i > start, "a movetext token can't be empty");
         let token = &input[start..i];
         if is_result_token(token) {
             flush(
@@ -335,6 +341,11 @@ mod tests {
         assert!(matches!(
             parse("1. e4 )"),
             Err(PgnError::UnexpectedCloseParen(_))
+        ));
+        // Comments don't nest, so the first `}` ends this one.
+        assert!(matches!(
+            parse("1. e4 {a {nested} comment} e5 1-0"),
+            Err(PgnError::UnexpectedCloseBrace(_))
         ));
         assert!(matches!(
             parse("[White \"A\"]\n[Black \"B"),

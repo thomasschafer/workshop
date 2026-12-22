@@ -692,6 +692,8 @@ export function ChessPlayOnScreen({
       }
     } catch (e: unknown) {
       if (controller.signal.aborted) return;
+      // Back to the learner's turn, to play the move again.
+      setMoves((prev) => prev.slice(0, -1));
       setError(errorMessage(e));
       setThinking(false);
     }

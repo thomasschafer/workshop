@@ -442,11 +442,6 @@ async fn run_analysis_job(
             // Never mark a game seen when it wasn't analysed for want of the player.
             games_skipped += 1;
             games_done += 1;
-            if let Some(user) = lichess_user {
-                meta.last_lichess_username = Some(user.to_owned());
-                meta.last_lichess_since = latest_ts;
-                write_meta(data_dir, &meta)?;
-            }
             let mut guard = job
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -486,11 +481,6 @@ async fn run_analysis_job(
             }
         }
 
-        if let Some(user) = lichess_user {
-            meta.last_lichess_username = Some(user.to_owned());
-            meta.last_lichess_since = latest_ts;
-            meta_changed = true;
-        }
         if meta_changed {
             write_meta(data_dir, &meta)?;
         }
@@ -505,6 +495,14 @@ async fn run_analysis_job(
             games_skipped,
             moments_added,
         };
+    }
+
+    // Only once every game is done: Lichess sends the newest first, so moving this on any sooner
+    // would leave out the older ones for good if the job stopped part-way.
+    if let Some(user) = lichess_user {
+        meta.last_lichess_username = Some(user.to_owned());
+        meta.last_lichess_since = latest_ts;
+        write_meta(data_dir, &meta)?;
     }
 
     engine.quit().await;
@@ -577,7 +575,11 @@ async fn analyse_game_moments(
             .context("formatting setup move as SAN")?;
 
         let pos_eval = engine.analyse(pos_before, GAME_ANALYSIS_DEPTH).await?;
-        let Some(best_uci) = best_moves(&pos_eval).into_iter().next().map(str::to_owned) else {
+        let Some(best_uci) = best_moves(&pos_eval)
+            .into_iter()
+            .max_by_key(|uci| pos_eval[*uci].score)
+            .map(str::to_owned)
+        else {
             continue;
         };
         let played_uci = played_mv.uci();
@@ -988,6 +990,52 @@ mod tests {
         };
         let ts = game_timestamp_ms(&game).unwrap();
         assert_eq!(ts, 1_797_777_000_000);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn import_that_stops_part_way_leaves_older_games_to_fetch_again() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let engine = dir.path().join("dies-on-go.sh");
+        std::fs::write(
+            &engine,
+            "#!/bin/sh\nwhile read -r line; do case \"$line\" in uci) echo uciok ;; isready) echo readyok ;; go*) exit 1 ;; esac; done\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&engine, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // The newest comes first, as from Lichess, and is too short to need the engine.
+        let pgn = r#"[Site "newer"]
+[UTCDate "2026.12.20"]
+[UTCTime "14:30:00"]
+[White "Learner"]
+[Black "Other"]
+
+1. e4 e5 1-0
+
+[Site "older"]
+[UTCDate "2026.12.10"]
+[UTCTime "14:30:00"]
+[White "Learner"]
+[Black "Other"]
+
+1. e4 e5 2. Nf3 Nc6 3. Bc4 Nf6 4. d3 Bc5 5. h3 d6 0-1
+"#;
+        let result = run_analysis_job(
+            dir.path(),
+            Some(&engine),
+            &crate::config::Config::parse("").unwrap().learning,
+            parse_pgn(pgn).unwrap(),
+            "Learner",
+            Some("Learner"),
+            &Arc::new(Mutex::new(GamesJobStatus::Idle)),
+        )
+        .await;
+        assert!(result.is_err());
+        let meta = read_meta(dir.path());
+        assert_eq!(meta.seen_games.len(), 1);
+        assert_eq!(meta.last_lichess_since, None);
     }
 
     #[test]

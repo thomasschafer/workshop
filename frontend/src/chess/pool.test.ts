@@ -95,6 +95,7 @@ describe("nextMixPosition and isTodayDone", () => {
         skills: [],
       },
       done: false,
+      seen_before: false,
     },
     evaluations: {},
   };
@@ -108,10 +109,15 @@ describe("nextMixPosition and isTodayDone", () => {
   });
 
   it("detects today's position as done from local attempts", () => {
-    expect(isTodayDone(mix, [], 5000)).toBe(false);
+    expect(isTodayDone(mix, [], 5000, 5000)).toBe(false);
     const attempts: Attempt[] = [
       { id: "t1", item: "p/mix", answered_at: 6000, duration_ms: 500, rating: "good", seed: 30 },
     ];
-    expect(isTodayDone(mix, attempts, 5000)).toBe(true);
+    expect(isTodayDone(mix, attempts, 5000, 5000)).toBe(true);
+  });
+  it("doesn't take an earlier day's position being done as today's", () => {
+    const today = mix.today && { ...mix.today, done: true };
+    expect(isTodayDone({ ...mix, today }, [], 5000, 5000)).toBe(true);
+    expect(isTodayDone({ ...mix, today }, [], 5000, 1000)).toBe(false);
   });
 });

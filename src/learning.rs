@@ -224,7 +224,10 @@ pub struct DeckMixPosition {
 pub struct DeckMixToday {
     pub date: String,
     pub position: DeckMixPosition,
+    /// Whether it's been tried today, solved or not.
     pub done: bool,
+    /// Whether it had been tried before today, so trying it again doesn't change the level.
+    pub seen_before: bool,
 }
 
 /// A `kind = "chess-mix"` item in the deck: draws unlabelled positions from every pool in its
@@ -1678,6 +1681,7 @@ fn build_chess_mix(
     let mut seen: BTreeSet<u64> = BTreeSet::new();
     let mut last_solved_at: BTreeMap<u64, i64> = BTreeMap::new();
     let mut done_today: BTreeSet<u64> = BTreeSet::new();
+    let mut seen_before: BTreeSet<u64> = BTreeSet::new();
     let day_start = clock.day_start();
 
     for attempt in all_attempts {
@@ -1696,6 +1700,8 @@ fn build_chess_mix(
         }
         if attempt.answered_at >= day_start {
             done_today.insert(seed);
+        } else {
+            seen_before.insert(seed);
         }
     }
 
@@ -1763,7 +1769,14 @@ fn build_chess_mix(
         positions.push(c.to_deck());
     }
 
-    let today = select_today_position(&short.key, &candidates, day_start_level, clock, &done_today);
+    let today = select_today_position(
+        &short.key,
+        &candidates,
+        day_start_level,
+        clock,
+        &done_today,
+        &seen_before,
+    );
     if let Some(ref today_item) = today
         && let Some(c) = candidates
             .iter()
@@ -1804,6 +1817,7 @@ fn select_today_position(
     day_start_level: f64,
     clock: Clock,
     done_today: &BTreeSet<u64>,
+    seen_before: &BTreeSet<u64>,
 ) -> Option<DeckMixToday> {
     if candidates.is_empty() {
         return None;
@@ -1832,6 +1846,7 @@ fn select_today_position(
         date,
         position: chosen.to_deck(),
         done: done_today.contains(&chosen.seed),
+        seen_before: seen_before.contains(&chosen.seed),
     })
 }
 

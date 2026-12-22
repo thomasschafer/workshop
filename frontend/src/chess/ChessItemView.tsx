@@ -150,6 +150,8 @@ function ChessPlayableView({
   onPlayOn?: ((fen: string, side: Side, strength: Strength) => void) | undefined;
 }) {
   // Freeze the drawn pool position on mount so syncing mid-puzzle doesn't swap it out.
+  // A sync can replace the deck part-way, with evaluations for other positions than these.
+  const [evaluations] = useState(item.evaluations);
   const [drawnPool] = useState(() =>
     item.shape === "pool" ? nextPoolPosition(item.positions, learning().attempts, item.key) : null,
   );
@@ -230,7 +232,7 @@ function ChessPlayableView({
           acceptUci={lineConfig.acceptUci}
           goal={lineConfig.goal}
           side={lineConfig.side}
-          evaluations={item.evaluations}
+          evaluations={evaluations}
           hintText={item.hint}
           onComplete={handleComplete}
           activeFooter={

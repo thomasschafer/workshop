@@ -126,14 +126,18 @@ export function nextMixPosition(
   return pickFrom(mix.positions, true);
 }
 
-/** Whether today's puzzle for `mix` has been completed (either in the deck or locally today). */
+/**
+ * Whether today's puzzle for `mix` has been tried today, as the deck or this device knows. A deck
+ * made on an earlier day (`deckDayStartMs`) only knows about that day's.
+ */
 export function isTodayDone(
   mix: DeckChessMix,
   attempts: readonly Attempt[],
   todayStartMs: number,
+  deckDayStartMs: number,
 ): boolean {
   if (!mix.today) return false;
-  if (mix.today.done) return true;
+  if (mix.today.done && deckDayStartMs >= todayStartMs) return true;
   const packId = packOf(mix.key);
   const seed = mix.today.position.seed;
   return attempts.some(
