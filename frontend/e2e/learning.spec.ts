@@ -143,8 +143,8 @@ test("shows the pack's tracks at home, and continues with something new", async 
     "System design",
     "Mental maths",
     "Review",
-    "Estimation",
     "Chess",
+    "Estimation",
   ]);
   // Each has an icon of its own, the pack's track the one its pack.toml chooses.
   const icons = await phone
@@ -157,8 +157,8 @@ test("shows the pack's tracks at home, and continues with something new", async 
     "network",
     "sigma",
     "history",
-    "approximately",
     "puzzle",
+    "approximately",
   ]);
   // Drawn in the theme's accent colour, light or dark, beside the name.
   for (const colorScheme of ["light", "dark"] as const) {
