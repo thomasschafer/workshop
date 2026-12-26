@@ -22,6 +22,11 @@ export type TwistKind = "constraint" | "scale" | "streaming" | "complexity" | "e
 export interface Session {
   mode: Mode;
   step: StepName;
+  /**
+   * The furthest step they've got to, on the part they're on. The server keeps it; a session
+   * from an older Workshop has none, so `furthest` in `steps.ts` works it out.
+   */
+  furthest?: StepName | null | undefined;
   language: Language;
   /** For a problem in parts, the part they're on, counting from 0. */
   part: number;
@@ -29,8 +34,10 @@ export interface Session {
   plans: string[];
   prediction: string | null;
   plan: string;
+  /** Whether their code has passed every test, which stays so whatever they submit after. */
   passed: boolean;
   runs: number;
+  /** How many times it was submitted, up to when it passed every test. */
   submissions: number;
   hints: number;
   /** Why a review that would have been a twist is a recall instead. */
@@ -203,7 +210,11 @@ export interface Opened {
   project: OpenedProject | null;
   session: Session;
   previous_plan: string | null;
+  /** How it's solved, once they've got as far as reviewing it. */
   solution: Solution | null;
+  /** How long until it comes back for each rating, in milliseconds, once they've got as far as
+   * giving one. Easy retires it, so it doesn't. Not known offline. */
+  comes_back?: { again: number; hard: number; good: number } | null | undefined;
   /** For a twist, the twist, once it's been posed. */
   twist: { kind: TwistKind; prompt: string } | null;
 }

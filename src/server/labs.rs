@@ -303,7 +303,7 @@ pub(super) async fn finish(
         given: session.explanation.trim().to_owned(),
         point: points.next().expect("a point for the question at the end"),
     };
-    let due = due(&app, &key)?;
+    let due = due(&app, &key, item.kind)?;
     Ok(Json(LabMarked {
         marked: MarkedReply {
             rubric: marked.points.iter().map(|p| p.point.clone()).collect(),

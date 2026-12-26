@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use workshop_tracks::TrackId;
 
-use crate::schedule::{DAY_MS, ItemSchedule, Scheduler};
+use crate::schedule::{DAY_MS, ItemSchedule, Scheduler, Spacing};
 use crate::store::{Flag, Retirement};
 
 /// How much to do, from the config.
@@ -59,6 +59,7 @@ pub struct ItemRef<'a> {
     pub key: &'a str,
     pub track: &'a TrackId,
     pub skills: &'a [String],
+    pub spacing: Spacing,
     /// Full `pack/lesson` key of the lesson that teaches this item, if any.
     pub lesson: Option<&'a str>,
 }
@@ -133,6 +134,7 @@ impl TrackPlan {
 /// unless it was brought back since it was last attempted, which makes it due from then.
 pub fn due(
     schedule: &ItemSchedule,
+    spacing: Spacing,
     retirement: Option<Retirement>,
     scheduler: &Scheduler,
     retention: f64,
@@ -140,7 +142,7 @@ pub fn due(
     match retirement {
         Some(Retirement::Retired { .. }) => None,
         Some(Retirement::BroughtBack { at }) if at > schedule.last_review => Some(at),
-        _ => Some(scheduler.due(schedule, retention)),
+        _ => Some(scheduler.due(schedule, spacing, retention)),
     }
 }
 
@@ -197,8 +199,14 @@ pub fn plan(
                 }
             }
             Some(schedule) => {
-                let when = self::due(schedule, retirement, scheduler, limits.retention)
-                    .expect("retired items are left out above");
+                let when = self::due(
+                    schedule,
+                    item.spacing,
+                    retirement,
+                    scheduler,
+                    limits.retention,
+                )
+                .expect("retired items are left out above");
                 if when <= clock.now {
                     due.push((when, item.key, item.track));
                 } else if plan.next_due.is_none_or(|next| when < next) {
@@ -308,6 +316,7 @@ mod tests {
             key,
             track,
             skills: &skills,
+            spacing: Spacing::Memory,
             lesson: None,
         };
         let items = [
@@ -405,18 +414,21 @@ mod tests {
                 key: "p/a",
                 track: review,
                 skills: &heaps,
+                spacing: Spacing::Memory,
                 lesson: None,
             },
             ItemRef {
                 key: "p/b",
                 track: review,
                 skills: &graphs,
+                spacing: Spacing::Memory,
                 lesson: None,
             },
             ItemRef {
                 key: "p/c",
                 track: review,
                 skills: &heaps,
+                spacing: Spacing::Memory,
                 lesson: None,
             },
         ];
@@ -501,6 +513,7 @@ mod tests {
             key,
             track: coding,
             skills: &skills,
+            spacing: Spacing::Memory,
             lesson: None,
         };
         let items = [item("p/retired"), item("p/back"), item("p/again")];
@@ -747,6 +760,7 @@ mod tests {
                     key: &item.key,
                     track: &item.track,
                     skills: &empty_skills,
+                    spacing: Spacing::Memory,
                     lesson: item.lesson.as_deref(),
                 })
                 .collect();

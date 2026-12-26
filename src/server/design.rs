@@ -443,7 +443,7 @@ pub(super) async fn finish(
         workshop_tracks::TrackId::SystemDesign,
         now,
     )?;
-    let due = due(&app, &key)?;
+    let due = due(&app, &key, item.kind)?;
     let Content::Design { rubric, .. } = &item.content else {
         unreachable!("design() only finds design prompts");
     };

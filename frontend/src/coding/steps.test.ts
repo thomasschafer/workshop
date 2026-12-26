@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
+  afterSubmission,
   applying,
+  atStep,
   commentIsOn,
   commentPlace,
   describeCase,
@@ -17,6 +19,7 @@ import {
   pythonLiteral,
   pythonValue,
   reached,
+  revealed,
   sameReturn,
   sameSitting,
   search,
@@ -26,6 +29,7 @@ import {
   suggestedRating,
   testLabel,
   testOf,
+  untilBack,
 } from "./steps";
 import type { Session } from "./types";
 
@@ -53,11 +57,47 @@ describe("steps", () => {
     expect(stepAfter("solve", "plan")).toBe("code");
     expect(stepAfter("solve", "review")).toBeNull();
     expect(stepAfter("recall", "plan")).toBe("review");
-    expect(reached("solve", "code", "plan")).toBe(true);
-    expect(reached("solve", "code", "test")).toBe(false);
-    expect(reached("recall", "review", "code")).toBe(false);
     expect(stepsFor("twist")).toEqual(["twist"]);
     expect(stepAfter("twist", "twist")).toBeNull();
+  });
+
+  it("can be opened back and forth up to the furthest reached", () => {
+    const coding = session({ step: "code", passed: false });
+    expect(reached(coding, "plan")).toBe(true);
+    expect(reached(coding, "test")).toBe(false);
+    // Gone back to the plan, the code's still open.
+    const back = atStep(coding, "plan");
+    expect(back.step).toBe("plan");
+    expect(reached(back, "code")).toBe(true);
+    expect(reached(back, "test")).toBe(false);
+    // Given up on, its review stays open too.
+    const givenUp = atStep(atStep(coding, "review"), "code");
+    expect(reached(givenUp, "review")).toBe(true);
+    expect(revealed(givenUp, 3)).toBe(3);
+    // A session saved before how far they'd got was kept, but passed, has been to its review.
+    expect(reached(session({ step: "code" }), "review")).toBe(true);
+    expect(reached(session({ mode: "recall" }), "code")).toBe(false);
+  });
+
+  it("move on once what's submitted is graded, and keep having passed", () => {
+    const testing = session({ step: "test", passed: false, submissions: 0, plan: "A set" });
+    const failed = afterSubmission(testing, false, 1);
+    expect([failed.step, failed.passed, failed.submissions]).toEqual(["test", false, 1]);
+    const passed = afterSubmission(failed, true, 1);
+    expect([passed.step, passed.passed, passed.submissions]).toEqual(["review", true, 2]);
+    const tried = afterSubmission(atStep(passed, "code"), false, 1);
+    expect([tried.step, tried.passed, tried.submissions]).toEqual(["test", true, 2]);
+    const next = afterSubmission(testing, true, 2);
+    expect([next.part, next.step, next.plan, next.plans]).toEqual([1, "understand", "", ["A set"]]);
+    expect(reached(next, "code")).toBe(false);
+  });
+
+  it("say how long until a problem comes back", () => {
+    const day = 86_400_000;
+    expect(untilBack(0.3 * day)).toBe("later today");
+    expect(untilBack(day)).toBe("1 day");
+    expect(untilBack(4 * day)).toBe("4 days");
+    expect(untilBack(91 * day)).toBe("3 months");
   });
 
   it("suggest how it went from how it was solved", () => {
@@ -174,8 +214,9 @@ describe("work in a codebase", () => {
     expect(stepsFor("solve", true)).toEqual(["code", "test", "review"]);
     expect(stepsFor("recall", true)).toEqual(["plan", "review"]);
     expect(stepAfter("solve", "code", true)).toBe("test");
-    expect(reached("solve", "test", "plan", true)).toBe(false);
-    expect(reached("solve", "test", "code", true)).toBe(true);
+    const testing = session({ step: "test", passed: false });
+    expect(reached(testing, "plan", true)).toBe(false);
+    expect(reached(testing, "code", true)).toBe(true);
     expect(stepsFor("solve")[0]).toBe("understand");
   });
 

@@ -49,14 +49,40 @@ impl Rating {
     }
 }
 
+/// What an item's schedule is spacing out, which sets the soonest it comes back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Spacing {
+    /// Remembering something that takes a minute to recall, such as a card.
+    Memory,
+    /// Something worked through in a sitting, such as a coding problem. FSRS models memory of a
+    /// fact, so it would bring one found hard back the same day, when doing it again would test
+    /// only whether the last sitting is still fresh.
+    Sitting,
+}
+
+impl Spacing {
+    /// The soonest an item comes back after going this way.
+    fn least(self, rating: Rating) -> i64 {
+        match (self, rating) {
+            (Self::Memory, _) => MIN_INTERVAL_MS,
+            (Self::Sitting, Rating::Again) => DAY_MS,
+            (Self::Sitting, Rating::Hard) => 4 * DAY_MS,
+            (Self::Sitting, Rating::Good | Rating::Easy) => 7 * DAY_MS,
+        }
+    }
+}
+
 /// What's known of the learner's memory of one item.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct ItemSchedule {
     pub stability: f32,
     pub difficulty: f32,
     pub stability_fast: f32,
     /// When it was last attempted, in milliseconds since 1970.
     pub last_review: i64,
+    /// How the last attempt went. The app has no use for it, as it only schedules short items.
+    #[serde(skip)]
+    pub last_rating: Rating,
     pub reviews: u32,
     /// How many times it was forgotten after first being seen.
     pub lapses: u32,
@@ -104,6 +130,7 @@ impl Scheduler {
             difficulty: state.memory.difficulty,
             stability_fast: state.memory.stability_fast,
             last_review: at,
+            last_rating: rating,
             reviews: before.map_or(0, |b| b.reviews) + 1,
             lapses: before.map_or(0, |b| b.lapses)
                 + u32::from(before.is_some() && rating == Rating::Again),
@@ -120,13 +147,14 @@ impl Scheduler {
         })
     }
 
-    /// When the item should next be attempted, for recall to have fallen to `retention`.
-    pub fn due(&self, schedule: &ItemSchedule, retention: f64) -> i64 {
+    /// When the item should next be attempted, for recall to have fallen to `retention`,
+    /// or once the soonest its spacing allows has passed, if that's later.
+    pub fn due(&self, schedule: &ItemSchedule, spacing: Spacing, retention: f64) -> i64 {
         let days = self
             .fsrs
             .next_interval_for_state(schedule.memory(), retention as f32);
         let interval = (f64::from(days) * DAY_MS as f64) as i64;
-        schedule.last_review + interval.clamp(MIN_INTERVAL_MS, MAX_INTERVAL_MS)
+        schedule.last_review + interval.clamp(spacing.least(schedule.last_rating), MAX_INTERVAL_MS)
     }
 
     /// How likely the learner is to recall the item at `now`, from 0 to 1.
@@ -183,7 +211,8 @@ mod tests {
             stability: schedule.stability,
             difficulty: schedule.difficulty,
             stability_fast: schedule.stability_fast,
-            due_in_days: (scheduler.due(&schedule, 0.9) - schedule.last_review) as f64
+            due_in_days: (scheduler.due(&schedule, Spacing::Memory, 0.9) - schedule.last_review)
+                as f64
                 / DAY_MS as f64,
         }
     }
@@ -226,10 +255,34 @@ mod tests {
         let scheduler = Scheduler::default();
         let good = scheduler.review(None, 0, Rating::Good);
         let again = scheduler.review(None, 0, Rating::Again);
-        assert!(scheduler.due(&good, 0.9) > scheduler.due(&again, 0.9));
-        assert_eq!(scheduler.due(&again, 0.9), MIN_INTERVAL_MS);
+        assert!(
+            scheduler.due(&good, Spacing::Memory, 0.9)
+                > scheduler.due(&again, Spacing::Memory, 0.9)
+        );
+        assert_eq!(scheduler.due(&again, Spacing::Memory, 0.9), MIN_INTERVAL_MS);
         // A higher retention brings items back sooner.
-        assert!(scheduler.due(&good, 0.95) < scheduler.due(&good, 0.9));
+        assert!(
+            scheduler.due(&good, Spacing::Memory, 0.95)
+                < scheduler.due(&good, Spacing::Memory, 0.9)
+        );
+    }
+
+    #[test]
+    fn leaves_days_between_sittings_and_longer_the_better_it_went() {
+        let scheduler = Scheduler::default();
+        let days = |spacing, rating| {
+            let schedule = scheduler.review(None, 0, rating);
+            scheduler.due(&schedule, spacing, 0.9) as f64 / DAY_MS as f64
+        };
+        assert!(days(Spacing::Memory, Rating::Hard) < 1.0);
+        assert_eq!(days(Spacing::Sitting, Rating::Again), 1.0);
+        assert_eq!(days(Spacing::Sitting, Rating::Hard), 4.0);
+        assert_eq!(days(Spacing::Sitting, Rating::Good), 7.0);
+        // Once FSRS would leave it for longer, its interval is the one that counts.
+        assert_eq!(
+            days(Spacing::Sitting, Rating::Easy),
+            days(Spacing::Memory, Rating::Easy)
+        );
     }
 
     #[test]
@@ -255,7 +308,7 @@ mod tests {
         let soon = scheduler.recall(&schedule, DAY_MS);
         let later = scheduler.recall(&schedule, 30 * DAY_MS);
         assert!(soon > later && later > 0.0 && soon <= 1.0);
-        let due = scheduler.due(&schedule, 0.9);
+        let due = scheduler.due(&schedule, Spacing::Memory, 0.9);
         assert!((scheduler.recall(&schedule, due) - 0.9).abs() < 0.01);
     }
 

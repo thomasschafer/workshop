@@ -14,7 +14,7 @@ use workshop_coding::grade::shortened;
 use workshop_coding::{CaseResult, Graded, Oracle, OracleCase};
 use workshop_common::files::version_of;
 use workshop_learning::{Attempt, Rating};
-use workshop_pack::{Case, Content, Language, Pack};
+use workshop_pack::{Case, Content, Kind, Language, Pack};
 use workshop_provider::Role;
 use workshop_toolchain::toolchain::Toolchain;
 use workshop_tracks::TrackId;
@@ -200,7 +200,7 @@ pub(super) async fn submit_review(
     if let Some(marked) = app.problems.reviews.marked(&key, &body.id)? {
         return Ok(Json(ReviewSubmitted {
             review: marked,
-            finished: finished(&app, &key)?,
+            finished: finished(&app, &key, found.item.kind)?,
         }));
     }
     let session = app
@@ -252,7 +252,7 @@ pub(super) async fn submit_review(
     app.problems.reviews.finish(&key, &review)?;
     Ok(Json(ReviewSubmitted {
         review,
-        finished: finished(&app, &key)?,
+        finished: finished(&app, &key, found.item.kind)?,
     }))
 }
 
@@ -542,8 +542,9 @@ pub(super) async fn submit(
         session.started_at,
         session.submissions
     );
-    if let Some(mistake) =
-        crate::mistakes::from_submission(&found.key(), found.coding, id, now, &graded)
+    if !session.passed
+        && let Some(mistake) =
+            crate::mistakes::from_submission(&found.key(), found.coding, id, now, &graded)
     {
         app.learning.store().record_mistakes(&[mistake])?;
     }
@@ -622,16 +623,17 @@ pub(super) async fn finish(
         )?;
         app.problems.finish(&key)?;
     }
-    Ok(Json(finished(&app, &key)?))
+    Ok(Json(finished(&app, &key, found.item.kind)?))
 }
 
 /// How a problem stands once it's finished: when it's due, or that it's retired.
-fn finished(app: &Shared, key: &str) -> Result<Finished, ApiError> {
+fn finished(app: &Shared, key: &str, kind: Kind) -> Result<Finished, ApiError> {
     let store = app.learning.store();
     let retirement = store.retirements()?.get(key).copied();
     let due = store.schedules()?.get(key).and_then(|schedule| {
         workshop_learning::due(
             schedule,
+            crate::learning::spacing(kind),
             retirement,
             store.scheduler(),
             app.config.learning.desired_retention,
@@ -662,7 +664,7 @@ pub(super) async fn bring_back(
     app.learning
         .bring_back(&key, &body.id, now_ms())
         .map_err(|err| bad_request(format!("{err:#}")))?;
-    Ok(Json(finished(&app, &key)?))
+    Ok(Json(finished(&app, &key, found.item.kind)?))
 }
 
 /// The most of why posing a twist failed that's shown, as a model CLI can say a great deal.
@@ -799,7 +801,7 @@ pub(super) async fn answer_twist(
             marked,
             notes: twist.notes.clone(),
             approach: found.coding.approach.clone(),
-            finished: finished(&app, &key)?,
+            finished: finished(&app, &key, found.item.kind)?,
         }))
     };
     // Sent again, as after a lost reply, it's the answer already marked.

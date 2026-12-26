@@ -95,6 +95,15 @@ impl Kind {
         )
     }
 
+    /// Whether an item of this kind is worked through in a sitting, rather than recalled in a
+    /// minute or played whenever the learner likes.
+    pub fn takes_a_sitting(self) -> bool {
+        matches!(
+            self,
+            Self::Coding | Self::Codebase | Self::Design | Self::Lab
+        )
+    }
+
     /// Whether rating an item of this kind easy retires it, so it's never offered again. Only a
     /// coding problem: solving one again that came easily teaches little, as spacing helps
     /// remembering facts far more than solving problems. Short items, such as cards and mental

@@ -7,7 +7,7 @@ use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 use workshop_learning::{Attempt, FlagChange};
-use workshop_pack::{Content, Item, Pack};
+use workshop_pack::{Content, Item, Kind, Pack};
 
 use super::error::{ApiError, ApiResult, bad_request};
 use super::state::Shared;
@@ -37,12 +37,14 @@ pub(super) fn find<'a>(
 
 /// When an item comes back, as it's now scheduled, in milliseconds since 1970, if it's been
 /// attempted.
-pub(super) fn due(app: &Shared, key: &str) -> Result<Option<i64>, ApiError> {
+pub(super) fn due(app: &Shared, key: &str, kind: Kind) -> Result<Option<i64>, ApiError> {
     let store = app.learning.store();
     Ok(store.schedules()?.get(key).map(|schedule| {
-        store
-            .scheduler()
-            .due(schedule, app.config.learning.desired_retention)
+        store.scheduler().due(
+            schedule,
+            crate::learning::spacing(kind),
+            app.config.learning.desired_retention,
+        )
     }))
 }
 
@@ -156,7 +158,7 @@ pub(super) async fn mark(
         };
         app.learning
             .record_marked(attempt.clone(), &findings, now)?;
-        (due(&app, &key)?, Some(attempt))
+        (due(&app, &key, item.kind)?, Some(attempt))
     } else {
         if body.work.logs_mistakes() {
             app.learning.store().record_mistakes(&findings)?;

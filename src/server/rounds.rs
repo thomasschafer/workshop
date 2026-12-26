@@ -13,7 +13,7 @@ use workshop_sessions::round::{Clock, Ending, Round, minutes_for};
 use workshop_tracks::Priority;
 
 use super::error::{ApiError, ApiResult, bad_request};
-use super::grading::{find, packs};
+use super::grading::{due, find, packs};
 use super::learning::Where;
 use super::state::Shared;
 use crate::grader::{Answer, Marked, Work};
@@ -479,11 +479,7 @@ pub(super) async fn end(
             }],
             now,
         )?;
-        store.schedules()?.get(&key).map(|schedule| {
-            store
-                .scheduler()
-                .due(schedule, app.config.learning.desired_retention)
-        })
+        due(&app, &key, item.kind)?
     } else {
         None
     };

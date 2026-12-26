@@ -57,9 +57,12 @@ import { CodingSessionVersions } from "./offlineVersion";
 import { ProjectFiles } from "./project";
 import { ChangesView, ReviewView } from "./review";
 import {
+  afterSubmission,
   applying,
+  atStep,
   describeCase,
   describeRun,
+  furthest,
   lastCall,
   partOf,
   printedTooMuch,
@@ -76,6 +79,7 @@ import {
   TWIST_KINDS,
   testLabel,
   testOf,
+  untilBack,
 } from "./steps";
 import { TutorSheet } from "./tutor";
 import type {
@@ -268,7 +272,14 @@ export function ProblemView({
             }
             // Moving on to the review shows the solution, and every part.
             setOpened((current) =>
-              current ? { ...current, solution: saved.solution, parts: saved.parts } : saved,
+              current
+                ? {
+                    ...current,
+                    solution: saved.solution,
+                    comes_back: saved.comes_back,
+                    parts: saved.parts,
+                  }
+                : saved,
             );
           } catch (err) {
             if (err instanceof ApiError && err.status === 409) {
@@ -417,7 +428,10 @@ export function ProblemView({
           const why = isTransientNetworkError(e)
             ? "The server can't be reached to pose a twist, so recall how to solve it instead."
             : `Couldn't get a twist (${errorMessage(e)}), so recall how to solve it instead.`;
-          void change((s) => ({ ...s, mode: "recall", step: "plan", no_twist: why }), true);
+          void change(
+            (s) => ({ ...s, mode: "recall", step: "plan", furthest: null, no_twist: why }),
+            true,
+          );
         },
       )
       .finally(() => {
@@ -425,10 +439,11 @@ export function ProblemView({
       });
   }, [session?.mode, opened, itemKey, change]);
 
-  // Once it's being reviewed, the solution comes with the session's save online, or from the
-  // on-device cache offline (strictly gated behind step === "review").
+  // Once it's been reviewed, the solution comes with the session's save online, or from the
+  // on-device cache offline (strictly gated behind having reached the review).
+  const reviewed = session !== null && furthest(session) === "review";
   useEffect(() => {
-    if (session?.step !== "review" || !opened || opened.solution !== null) return;
+    if (!reviewed || !opened || opened.solution !== null) return;
     if (online) {
       void saver.flush().catch(() => {});
       return;
@@ -450,7 +465,7 @@ export function ProblemView({
     return () => {
       cancelled = true;
     };
-  }, [session?.step, opened?.solution, online, itemKey, saver]);
+  }, [reviewed, opened?.solution, online, itemKey, saver]);
 
   const models = boot.models.discuss_models;
   const [model, setModel] = useState(
@@ -548,13 +563,12 @@ export function ProblemView({
     );
   }
 
-  const goTo = (step: StepName) => change((s) => ({ ...s, step }), true);
+  const goTo = (step: StepName) => change((s) => atStep(s, step), true);
   const inProject = opened.project !== null;
   const next = () => {
     const after = stepAfter(session.mode, session.step, inProject);
     if (after) goTo(after);
   };
-  const giveUp = () => change((s) => ({ ...s, step: "review" }), true);
 
   const steps = stepsFor(session.mode, inProject);
   const offlineBanner = online ? null : (
@@ -691,7 +705,7 @@ export function ProblemView({
         )
       }
       serverDictation={boot.server_dictation}
-      onGiveUp={giveUp}
+      onReview={() => goTo("review")}
     />
   ) : (
     <ReviewStep
@@ -743,8 +757,15 @@ export function ProblemView({
         steps={steps}
         current={session.step}
         label={(step) => STEP_LABELS[step]}
-        reachable={(step) => reached(session.mode, session.step, step, inProject) && !done}
+        reachable={(step) => reached(session, step, inProject) && !done}
         onGo={goTo}
+        action={
+          session.passed && session.step !== "review" && !done ? (
+            <button type="button" class="pill primary" onClick={() => goTo("review")}>
+              Mark as done
+            </button>
+          ) : null
+        }
       />
       {opened.part_count > 1 && session.mode === "solve" && !done ? (
         <PartBar
@@ -1229,7 +1250,7 @@ function CodeStep({
   onProject,
   serverDictation,
   notify,
-  onGiveUp,
+  onReview,
 }: StepProps & {
   itemKey: string;
   settings: EditorSettings;
@@ -1250,7 +1271,8 @@ function CodeStep({
   /** Changes the project as it's kept, as its files are saved or added. */
   onProject: (update: (project: OpenedProject) => OpenedProject) => void;
   serverDictation: boolean;
-  onGiveUp: () => void;
+  /** Goes on to reviewing it, having passed it or given up. */
+  onReview: () => void;
 }) {
   const [busy, setBusy] = useState<"running" | "submitting" | null>(null);
   const [ran, setRan] = useState<Graded | null>(null);
@@ -1399,29 +1421,11 @@ function CodeStep({
         const ranCount =
           graded.outcome === "ran" ? graded.results.filter((r) => r.passed).length : 0;
 
-        const advancingPart = passed && session.part < opened.part_count - 1;
-        const nextSession = await onLocalSubmit(passed, graded, (baseVersion, now) =>
-          advancingPart
-            ? {
-                ...session,
-                submissions: session.submissions + 1,
-                plans: [...session.plans, session.plan],
-                part: session.part + 1,
-                plan: "",
-                prediction: null,
-                step: "understand",
-                updated_at: Math.max(now, session.updated_at),
-                version: baseVersion + 1,
-              }
-            : {
-                ...session,
-                submissions: session.submissions + 1,
-                passed,
-                step: passed ? "review" : "test",
-                updated_at: Math.max(now, session.updated_at),
-                version: baseVersion + 1,
-              },
-        );
+        const nextSession = await onLocalSubmit(passed, graded, (baseVersion, now) => ({
+          ...afterSubmission(session, passed, opened.part_count),
+          updated_at: Math.max(now, session.updated_at),
+          version: baseVersion + 1,
+        }));
 
         const cachedProblem = await getCachedCodingProblem(itemKey);
         const nextParts = cachedProblem
@@ -1432,7 +1436,7 @@ function CodeStep({
           parts: nextParts,
           session: nextSession,
           solution:
-            nextSession.step === "review"
+            furthest(nextSession) === "review"
               ? (cachedProblem?.solution ?? opened.solution)
               : opened.solution,
         };
@@ -1452,10 +1456,7 @@ function CodeStep({
       }
 
       // Saved first, so the server tests what's in the editor, at the step it's at.
-      await Promise.all([
-        change((s) => ({ ...s, step: "test" }), true),
-        draftSaver.current?.flush(),
-      ]);
+      await Promise.all([change((s) => atStep(s, "test"), true), draftSaver.current?.flush()]);
       const result = await codingApi.submit(itemKey, newId());
       setSubmitted(result);
       setSubmittedEngine(null);
@@ -1488,10 +1489,11 @@ function CodeStep({
           engine={submittedEngine}
           error={runError}
           canSubmit={canRun}
-          onBack={() => change((s) => ({ ...s, step: "code" }), true)}
+          passed={session.passed}
+          onBack={() => change((s) => atStep(s, "code"), true)}
           onSubmit={() => void submit()}
           onCancel={() => localRunner().cancel()}
-          onGiveUp={onGiveUp}
+          onReview={onReview}
         />
       ) : (
         <>
@@ -1656,7 +1658,7 @@ function CodeStep({
                   Submit
                 </button>
               ) : (
-                <button type="button" class="pill primary" onClick={onGiveUp}>
+                <button type="button" class="pill primary" onClick={onReview}>
                   Review approach
                 </button>
               )}
@@ -1857,10 +1859,11 @@ function TestResults({
   engine,
   error,
   canSubmit,
+  passed,
   onBack,
   onSubmit,
   onCancel,
-  onGiveUp,
+  onReview,
 }: {
   api: Api | null;
   /** Whether it's a project's tests. */
@@ -1870,10 +1873,12 @@ function TestResults({
   engine: string | null;
   error: string | null;
   canSubmit: boolean;
+  /** Whether it's passed every test before, whatever's been submitted since. */
+  passed: boolean;
   onBack: () => void;
   onSubmit: () => void;
   onCancel: () => void;
-  onGiveUp: () => void;
+  onReview: () => void;
 }) {
   return (
     <div class="learn-content">
@@ -1904,7 +1909,13 @@ function TestResults({
           )}
         </section>
       ) : null}
-      {!busy && !submitted && !error ? (
+      {passed && !busy ? (
+        <p class="learn-verdict right" role="status">
+          {submitted && !submitted.passed
+            ? "You've passed this already, so trying something else doesn't count against you."
+            : "It passed every test."}
+        </p>
+      ) : !busy && !submitted && !error ? (
         <p class="muted">Submit to run it on the hidden tests.</p>
       ) : null}
       <span class="learn-actions">
@@ -1916,14 +1927,26 @@ function TestResults({
             Stop
           </button>
         ) : (
-          <button type="button" class="pill primary" onClick={onSubmit} disabled={!canSubmit}>
-            {submitted || error ? "Submit again" : "Submit"}
+          <button
+            type="button"
+            class={passed ? "pill" : "pill primary"}
+            onClick={onSubmit}
+            disabled={!canSubmit}
+          >
+            {submitted || error || passed ? "Submit again" : "Submit"}
           </button>
         )}
+        {passed ? (
+          <button type="button" class="pill primary" onClick={onReview} disabled={busy}>
+            Next: review
+          </button>
+        ) : null}
       </span>
-      <button type="button" class="learn-link" onClick={onGiveUp} disabled={busy}>
-        Give up and see how it's solved
-      </button>
+      {passed ? null : (
+        <button type="button" class="learn-link" onClick={onReview} disabled={busy}>
+          Give up and see how it's solved
+        </button>
+      )}
     </div>
   );
 }
@@ -1934,6 +1957,14 @@ const RATINGS: [Rating, string][] = [
   ["good", "Good"],
   ["easy", "Easy"],
 ];
+
+/** A program to read, highlighted as its language is. */
+function CodeBlock({ text, language }: { text: string; language: Language }) {
+  // A fence longer than any run of backticks in the code, so none of them ends it.
+  const longest = Math.max(2, ...[...text.matchAll(/`+/g)].map(([run]) => run.length));
+  const fence = "`".repeat(longest + 1);
+  return <Markdown text={`${fence}${language}\n${text}\n${fence}`} class="coding-reference" />;
+}
 
 /** Comparing with how it's meant to be solved, and saying how it went, which schedules it. */
 function ReviewStep({
@@ -1954,8 +1985,9 @@ function ReviewStep({
   const reference =
     solution?.reference.find((r) => r.language === session.language) ?? solution?.reference[0];
   const recall = session.mode === "recall";
+  const yours = recall ? undefined : opened.languages.find((l) => l.id === session.language);
   return (
-    <main class="learn-content">
+    <main class="learn-content coding-review">
       {recall ? null : (
         <p class={`learn-verdict ${session.passed ? "right" : "wrong"}`}>
           {session.passed
@@ -1986,6 +2018,12 @@ function ReviewStep({
           </>
         ) : null}
       </section>
+      {yours ? (
+        <details class="coding-statement">
+          <summary>Your code</summary>
+          <CodeBlock text={yours.code.text} language={yours.id} />
+        </details>
+      ) : null}
       {solution?.project ? (
         <section aria-label="Changes">
           <details class="coding-statement" open>
@@ -2009,7 +2047,7 @@ function ReviewStep({
           {reference ? (
             <details class="coding-statement">
               <summary>A solution</summary>
-              <pre class="coding-io coding-reference">{reference.text}</pre>
+              <CodeBlock text={reference.text} language={reference.language} />
             </details>
           ) : null}
           {solution.notes ? <Markdown text={solution.notes} class="muted" /> : null}
@@ -2040,36 +2078,46 @@ function ReviewStep({
           Explain your solution aloud, to be marked
         </button>
       )}
-      <p class="learn-question muted">{recall ? "Did your plan match?" : "How did it go?"}</p>
-      <div class="learn-ratings">
-        {RATINGS.map(([rating, label]) => (
-          <button
-            key={rating}
-            type="button"
-            class={`pill rating ${rating} ${rating === suggested ? "suggested" : ""}`}
-            disabled={saving}
-            onClick={() => {
-              setSaving(true);
-              setProblem(null);
-              onFinish(rating)
-                .catch((e: unknown) => setProblem(errorMessage(e)))
-                .finally(() => setSaving(false));
-            }}
-          >
-            {label}
-          </button>
-        ))}
-      </div>
-      {suggested ? (
+      <section class="coding-finish" aria-label="Mark as done">
+        <h2>Mark as done: {recall ? "did your plan match?" : "how did it go?"}</h2>
+        <div class="learn-ratings">
+          {RATINGS.map(([rating, label]) => (
+            <button
+              key={rating}
+              type="button"
+              class={`pill rating ${rating} ${rating === suggested ? "suggested" : ""}`}
+              disabled={saving}
+              onClick={() => {
+                setSaving(true);
+                setProblem(null);
+                onFinish(rating)
+                  .catch((e: unknown) => setProblem(errorMessage(e)))
+                  .finally(() => setSaving(false));
+              }}
+            >
+              <span>{label}</span>
+              {opened.comes_back ? (
+                <span class="rating-back">
+                  {rating === "easy" ? "retires it" : untilBack(opened.comes_back[rating])}
+                </span>
+              ) : null}
+            </button>
+          ))}
+        </div>
         <p class="muted coding-hint">
-          Suggested: {RATINGS.find(([r]) => r === suggested)?.[1]}, from how it went.
+          This finishes the problem, and sets when it comes back. Easy retires it, until you bring
+          it back.
+          {suggested
+            ? ` Suggested: ${RATINGS.find(([r]) => r === suggested)?.[1]}, from how it went.`
+            : ""}
         </p>
-      ) : null}
-      <p class="muted coding-hint">Easy retires it: it won't come back unless you bring it back.</p>
-      {online ? null : (
-        <p class="muted">Offline: your rating will be saved on this device and synced later.</p>
-      )}
-      {problem ? <p class="error-text">{problem}</p> : null}
+        {online ? null : (
+          <p class="muted coding-hint">
+            Offline: your rating will be saved on this device and synced later.
+          </p>
+        )}
+        {problem ? <p class="error-text">{problem}</p> : null}
+      </section>
     </main>
   );
 }
@@ -2300,10 +2348,8 @@ export function comesBack(finished: FinishedReply, track: OpenedTrack): string {
     return `Retired: it won't come back. Bring it back from ${list} any time.`;
   }
   if (finished.due === null) return "Saved.";
-  const days = Math.max(0, Math.round((finished.due - Date.now()) / 86_400_000));
-  return days === 0
-    ? "It comes back later today."
-    : `It comes back in about ${days} ${days === 1 ? "day" : "days"}.`;
+  const back = untilBack(finished.due - Date.now());
+  return back === "later today" ? `It comes back ${back}.` : `It comes back in about ${back}.`;
 }
 
 function Finished({

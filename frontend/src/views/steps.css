@@ -5,9 +5,23 @@
   padding: 4px 16px 8px;
 }
 
+.steps-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
 .steps-title {
-  margin: 0 0 10px;
+  margin: 0;
   font-size: 17px;
+}
+
+.steps-head .pill {
+  flex: none;
+  padding: 6px 12px;
+  font-size: 13px;
 }
 
 .steps ol {
@@ -43,8 +57,8 @@
   opacity: 0.7;
 }
 
-/* The step the learner's at stays as readable once the steps can't be gone back to, such as
-   when it's done: muted text, or a faded fill, on the accent is hard to read. */
+/* The step the learner's at stays as readable once the steps can't be gone to, such as when
+   it's done: muted text, or a faded fill, on the accent is hard to read. */
 .step.current:disabled {
   color: var(--accent-fg);
   border-style: solid;

@@ -292,7 +292,7 @@ pub(super) async fn finish(
     let marked_reply = |marked: Marked, attempt: Attempt| -> ApiResult<MarkedReply> {
         Ok(Json(MarkedReply {
             rubric: marked.points.iter().map(|p| p.point.clone()).collect(),
-            due: due(&app, &key)?,
+            due: due(&app, &key, item.kind)?,
             marked,
             attempt: Some(attempt),
         }))

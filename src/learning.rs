@@ -16,12 +16,12 @@ use serde::{Deserialize, Serialize};
 use workshop_learning::{
     Attempt, Clock, Flag, FlagChange, ItemRef, ItemSchedule, LessonCompletion, LessonPlanRef,
     LessonRequest, LessonSkip, Limits, Log, Outline, Progress, Rating, Retirement,
-    RetirementChange, SkillMastery, Store, TrackPlan,
+    RetirementChange, SkillMastery, Spacing, Store, TrackPlan,
 };
 use workshop_pack::number::Tolerance;
 use workshop_pack::{
     CheckKind, ChessChoice, ChessLine, ChessPool, ChessShape, Content, FollowUps, ImageData, Item,
-    Lesson, Pack,
+    Kind, Lesson, Pack,
 };
 use workshop_tracks::{Priority, Step, Track, TrackIcon, TrackId};
 
@@ -1317,11 +1317,11 @@ fn shorts(packs: &[Pack]) -> Vec<Short<'_>> {
 }
 
 fn lessons(packs: &[Pack]) -> Vec<Short<'_>> {
-    items_where(packs, |item| item.kind == workshop_pack::Kind::Lesson)
+    items_where(packs, |item| item.kind == Kind::Lesson)
 }
 
 fn chess_mixes(packs: &[Pack]) -> Vec<Short<'_>> {
-    items_where(packs, |item| item.kind == workshop_pack::Kind::ChessMix)
+    items_where(packs, |item| item.kind == Kind::ChessMix)
 }
 
 /// The items there's practice of: the short ones, coding problems, work in a codebase, design
@@ -1331,11 +1331,7 @@ fn practised(packs: &[Pack]) -> Vec<Short<'_>> {
         item.kind.is_short()
             || matches!(
                 item.kind,
-                workshop_pack::Kind::Coding
-                    | workshop_pack::Kind::Codebase
-                    | workshop_pack::Kind::Design
-                    | workshop_pack::Kind::Lab
-                    | workshop_pack::Kind::ChessPlay
+                Kind::Coding | Kind::Codebase | Kind::Design | Kind::Lab | Kind::ChessPlay
             )
     })
 }
@@ -1402,6 +1398,15 @@ fn outline(packs: &[Pack]) -> Outline {
     outline
 }
 
+/// How far apart an item of this kind's attempts are kept.
+pub fn spacing(kind: Kind) -> Spacing {
+    if kind.takes_a_sitting() {
+        Spacing::Sitting
+    } else {
+        Spacing::Memory
+    }
+}
+
 fn item_refs<'a>(shorts: &'a [Short<'a>]) -> Vec<ItemRef<'a>> {
     shorts
         .iter()
@@ -1409,6 +1414,7 @@ fn item_refs<'a>(shorts: &'a [Short<'a>]) -> Vec<ItemRef<'a>> {
             key: &short.key,
             track: &short.item.track,
             skills: &short.item.skills,
+            spacing: spacing(short.item.kind),
             lesson: short.lesson_key.as_deref(),
         })
         .collect()
@@ -2170,12 +2176,9 @@ fn design_track(
 /// apart from what's due and new, so the track's summary counts what's practised in it.
 fn without_labs(plan: &TrackPlan, planned: &Planned) -> TrackPlan {
     let not_listed = |key: &&String| {
-        planned.item(key).is_none_or(|item| {
-            !matches!(
-                item.kind,
-                workshop_pack::Kind::Lab | workshop_pack::Kind::ChessPlay
-            )
-        })
+        planned
+            .item(key)
+            .is_none_or(|item| !matches!(item.kind, Kind::Lab | Kind::ChessPlay))
     };
     TrackPlan {
         due: plan.due.iter().filter(not_listed).cloned().collect(),
@@ -3231,7 +3234,12 @@ mod tests {
         };
         let deck = learning.sync(&request, clock(NOW)).unwrap();
         assert!(deck.retirements.is_empty());
-        let due = |key: &str| learning.store().scheduler().due(&deck.schedules[key], 0.9);
+        let due = |key: &str| {
+            learning
+                .store()
+                .scheduler()
+                .due(&deck.schedules[key], Spacing::Memory, 0.9)
+        };
         assert!(due("sample/negative-division") > due("sample/both-heads") + 7 * 86_400_000);
     }
 

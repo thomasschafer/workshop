@@ -24,7 +24,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
-use workshop_learning::{Attempt, Rating, TrackPlan};
+use workshop_learning::{Attempt, Rating, Scheduler, TrackPlan};
 use workshop_pack::diff::{self, Line};
 use workshop_pack::{Case, Coding, Content, Item, Kind, Language, Pack, ProjectFile, Task};
 use workshop_toolchain::toolchain::Toolchain;
@@ -175,6 +175,10 @@ impl Mode {
 pub struct Session {
     pub mode: Mode,
     pub step: StepName,
+    /// The furthest step they've got to, on the part they're on, which they can move back and
+    /// forth up to. Kept by the server; `furthest()` works it out for a session saved without it.
+    #[serde(default)]
+    pub furthest: Option<StepName>,
     /// The language they're solving it in.
     pub language: Language,
     /// For a problem in parts, the part they're on, counting from 0. Passing a part's tests
@@ -191,11 +195,12 @@ pub struct Session {
     /// How they mean to solve it, typed or dictated, or for a twist, their answer to it.
     #[serde(default)]
     pub plan: String,
-    /// Whether their code has passed every test.
+    /// Whether their code has passed every test, which stays so whatever they submit after.
     #[serde(default)]
     pub passed: bool,
     #[serde(default)]
     pub runs: u32,
+    /// How many times it was submitted, up to when it passed every test.
     #[serde(default)]
     pub submissions: u32,
     /// How many hints they've asked for, from the pack or the tutor.
@@ -221,6 +226,7 @@ impl Session {
         Self {
             mode,
             step: mode.steps_for(coding)[0],
+            furthest: None,
             language,
             part: 0,
             plans: Vec::new(),
@@ -236,6 +242,16 @@ impl Session {
             updated_at: now,
             version: 1,
         }
+    }
+
+    /// The furthest step they've got to, on the part they're on.
+    pub fn furthest(&self) -> StepName {
+        let here = if self.passed {
+            StepName::Review
+        } else {
+            self.step
+        };
+        self.furthest.map_or(here, |step| step.max(here))
     }
 
     /// Whether two sessions have the same user-visible fields, ignoring timestamps and version.
@@ -260,6 +276,7 @@ impl Session {
         Self {
             mode: Mode::Recall,
             step: Mode::Recall.steps()[0],
+            furthest: None,
             no_twist: Some(why),
             ..self
         }
@@ -305,7 +322,7 @@ impl Session {
     /// The parts the learner can see: those they've reached, while solving it, and every part
     /// once it's being reviewed, or in a review of a problem solved before.
     pub fn revealed(&self, coding: &Coding) -> usize {
-        match (self.mode, self.step) {
+        match (self.mode, self.furthest()) {
             (Mode::Solve, StepName::Review) | (Mode::Recall | Mode::Twist, _) => coding.last(),
             (Mode::Solve, _) => self.part,
         }
@@ -443,9 +460,38 @@ pub struct Opened {
     pub session: Session,
     /// How they planned to solve it last time, for comparing with when recalling it.
     pub previous_plan: Option<String>,
+    /// How it's solved, once they've got as far as reviewing it.
     pub solution: Option<Solution>,
+    /// How long until it comes back for each rating, once they've got as far as giving one.
+    pub comes_back: Option<ComesBack>,
     /// For a twist, the twist, once it's been posed.
     pub twist: Option<OpenedTwist>,
+}
+
+/// How long until a problem comes back if it's finished now with each rating, in milliseconds.
+/// Rated easy, it's retired, so it doesn't.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct ComesBack {
+    pub again: i64,
+    pub hard: i64,
+    pub good: i64,
+}
+
+impl ComesBack {
+    fn after(attempts: &[Attempt], kind: Kind, config: &Config, now: i64) -> Self {
+        let scheduler = Scheduler::default();
+        let before = scheduler.replay(attempts.iter().map(|a| (a.answered_at, a.rating)));
+        let rated = |rating| {
+            let schedule = scheduler.review(before.as_ref(), now, rating);
+            let retention = config.learning.desired_retention;
+            scheduler.due(&schedule, crate::learning::spacing(kind), retention) - now
+        };
+        Self {
+            again: rated(Rating::Again),
+            hard: rated(Rating::Hard),
+            good: rated(Rating::Good),
+        }
+    }
 }
 
 /// One of a problem's parts, as the learner sees it.
@@ -980,6 +1026,11 @@ impl Problems {
         before
             .may_become(&session)
             .map_err(SessionWriteError::Invalid)?;
+        session.furthest = Some(if session.mode == before.mode {
+            before.furthest().max(session.step)
+        } else {
+            session.step
+        });
         session.started_at = before.started_at;
         session.updated_at = now.max(before.updated_at);
         session.version = before.version + 1;
@@ -1049,20 +1100,25 @@ impl Problems {
         }
         let passed = submitted.passed;
         let mut next = before.clone();
-        next.submissions += 1;
+        // Once it's passed, what they try next doesn't undo that, or count against them.
+        if !before.passed {
+            next.submissions += 1;
+        }
         if passed && next.part < found.coding.last() {
             // On to the next part, keeping their code, to understand and plan what it adds.
             next.plans.push(std::mem::take(&mut next.plan));
             next.part += 1;
             next.prediction = None;
             next.step = Mode::Solve.steps_for(found.coding)[0];
+            next.furthest = Some(next.step);
         } else {
-            next.passed = passed;
+            next.passed |= passed;
             next.step = if passed {
                 StepName::Review
             } else {
                 StepName::Test
             };
+            next.furthest = Some(before.furthest().max(next.step));
         }
         next.updated_at = now.max(before.updated_at);
         next.version = before.version + 1;
@@ -1296,7 +1352,7 @@ impl Problems {
                     if let Err(err) = learning.store().record_time(&item_key, at, spent_ms) {
                         return error_outcome(format!("{err:#}"));
                     }
-                    if let Some(graded) = &graded {
+                    if let Some(graded) = graded.as_ref().filter(|_| !saved.passed) {
                         let mistake_id = format!(
                             "submission-{}-{}-{}",
                             item_key, saved.started_at, saved.submissions
@@ -1779,13 +1835,17 @@ impl Problems {
                 })
             })
             .collect::<Result<Vec<_>>>()?;
-        let solution = match session.step {
-            StepName::Review => Some(Solution {
-                project: self.project_changes(found, session.part)?,
-                ..Solution::of(coding)
-            }),
-            _ => None,
-        };
+        let reviewed = session.furthest() == StepName::Review;
+        let solution = reviewed
+            .then(|| -> Result<_> {
+                Ok(Solution {
+                    project: self.project_changes(found, session.part)?,
+                    ..Solution::of(coding)
+                })
+            })
+            .transpose()?;
+        let comes_back =
+            reviewed.then(|| ComesBack::after(attempts, item.kind, config, session.updated_at));
         let twist = match session.mode {
             Mode::Twist => self
                 .twists(&found.key())?
@@ -1814,6 +1874,7 @@ impl Problems {
                 .rev()
                 .find_map(|attempt| attempt.response.clone()),
             solution,
+            comes_back,
             twist,
         })
     }
@@ -2247,6 +2308,79 @@ mod tests {
             (advanced.part, advanced.step, advanced.passed),
             (2, StepName::Understand, false)
         );
+    }
+
+    /// Having got as far as reviewing it, the learner can go back to any step and return, with
+    /// the solution still there, and trying more code doesn't undo having passed.
+    #[test]
+    fn keeps_how_far_they_got_and_that_it_passed_as_they_look_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = vec![Pack::sample()];
+        let config = Config::parse("").unwrap();
+        let found = find(&packs, "sample", "pair-sums").unwrap();
+        let problems = Problems::new(dir.path());
+        let session = problems.start(&found, &[], false, None, NOW).unwrap();
+        assert_eq!(session.furthest(), StepName::Understand);
+        let opened = problems
+            .open(&config, &found, session.clone(), &[])
+            .unwrap();
+        assert!(opened.solution.is_none() && opened.comes_back.is_none());
+
+        let submit = |passed| {
+            let submitted = Submitted {
+                part: Some(0),
+                passed,
+            };
+            problems
+                .record_submission(&found, None, submitted, NOW)
+                .unwrap()
+                .0
+        };
+        let failed = submit(false);
+        assert_eq!((failed.passed, failed.submissions), (false, 1));
+        let passed = submit(true);
+        assert_eq!((passed.passed, passed.submissions), (true, 2));
+        assert_eq!(passed.furthest(), StepName::Review);
+
+        // The app doesn't say how far they got, or an older one may say it's less far.
+        let back = Session {
+            step: StepName::Code,
+            furthest: None,
+            ..passed
+        };
+        let (back, _) = problems.save_session(&found, back, NOW).unwrap();
+        assert_eq!(
+            (back.step, back.furthest()),
+            (StepName::Code, StepName::Review)
+        );
+        let opened = problems.open(&config, &found, back, &[]).unwrap();
+        assert!(opened.solution.is_some());
+        let comes_back = opened.comes_back.unwrap();
+        assert_eq!(comes_back.hard, 4 * 86_400_000);
+        assert!(comes_back.again < comes_back.hard && comes_back.hard < comes_back.good);
+
+        let tried = submit(false);
+        assert_eq!(tried.step, StepName::Test);
+        assert_eq!((tried.passed, tried.submissions), (true, 2));
+        assert_eq!(tried.furthest(), StepName::Review);
+    }
+
+    /// Going on to a problem's next part, its steps are still to do.
+    #[test]
+    fn starts_each_part_from_its_first_step() {
+        let dir = tempfile::tempdir().unwrap();
+        let packs = vec![Pack::sample()];
+        let found = find(&packs, "sample", "text-buffer").unwrap();
+        let problems = Problems::new(dir.path());
+        problems.start(&found, &[], false, None, NOW).unwrap();
+        let submitted = Submitted {
+            part: Some(0),
+            passed: true,
+        };
+        let (moved, _) = problems
+            .record_submission(&found, None, submitted, NOW)
+            .unwrap();
+        assert_eq!((moved.part, moved.furthest()), (1, StepName::Understand));
     }
 
     /// A session left for a part the problem no longer has, such as after its pack changed, is

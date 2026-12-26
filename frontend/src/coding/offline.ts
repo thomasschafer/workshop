@@ -2,14 +2,14 @@
 //
 // Splits `GET /api/coding/offline-bundle` into two IndexedDB stores:
 // - `codingBundle`: UI-safe data (prompt, examples, hints, starters/drafts, session, approach/solution
-//   gated in UI behind `step === "review"`).
+//   gated in UI behind having reached the review).
 // - `codingTests`: hidden tests & precomputed oracle cases, kept separate so UI code never reads them.
 
 import type { VersionedFile } from "../api";
 import { getRecord, listRecords, putRecord } from "../offline/db";
 import { isLanguageCachedSync } from "../onDevice/bundles";
 import { codingApi } from "./api";
-import { revealed } from "./steps";
+import { furthest, revealed } from "./steps";
 import type {
   Api,
   Case,
@@ -37,7 +37,7 @@ export interface CachedCodingProblem {
   emptyVersion: string;
   session: Session | null;
   previous_plan: string | null;
-  /** Stored only for offline review; UI must only expose it when `session.step === "review"`. */
+  /** Stored only for offline review; UI must only expose it once the session has reached its review. */
   solution: OfflineItem["solution"];
   oracleReady: boolean;
   updatedAt: number;
@@ -166,7 +166,7 @@ export async function updateCachedCodingDraft(
 
 /**
  * Reconstructs an `Opened` coding problem from IndexedDB when offline.
- * Never leaks hidden tests; gates `solution` strictly behind `session.step === "review"`, and
+ * Never leaks hidden tests; gates `solution` strictly behind having reached the review, and
  * later parts behind the session reaching them.
  */
 export async function openCodingFromCache(
@@ -228,7 +228,7 @@ export async function openCodingFromCache(
     })),
     session,
     previous_plan: cached.previous_plan,
-    solution: session.step === "review" ? cached.solution : null,
+    solution: furthest(session) === "review" ? cached.solution : null,
     twist: null,
   };
 

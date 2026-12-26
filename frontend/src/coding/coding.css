@@ -81,8 +81,9 @@
   white-space: pre;
 }
 
-.coding-reference {
-  max-height: none;
+.coding-reference pre {
+  margin: 4px 0;
+  font-size: 13px;
 }
 
 .coding-plan {
@@ -177,6 +178,42 @@
 
 .pill.rating.suggested {
   box-shadow: 0 0 0 2px var(--accent);
+}
+
+/* Finishing a problem, kept in view while its solution's read, as that's how it's marked as
+   done. */
+.coding-finish {
+  position: sticky;
+  bottom: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 -16px;
+  padding: 12px 16px calc(12px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.coding-finish h2 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.coding-finish .pill.rating {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.rating-back {
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.coding-review {
+  padding-bottom: 0;
 }
 
 /* Installing the language's programs, above the code, while any of them is missing. */

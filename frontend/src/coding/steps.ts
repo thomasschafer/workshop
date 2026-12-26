@@ -55,10 +55,53 @@ export function stepAfter(mode: Mode, step: StepName, project = false): StepName
   return steps[steps.indexOf(step) + 1] ?? null;
 }
 
-/** Whether a step can be gone back to from where the learner is: any that's been done. */
-export function reached(mode: Mode, current: StepName, step: StepName, project = false): boolean {
-  const steps = stepsFor(mode, project);
-  return steps.includes(step) && steps.indexOf(step) <= steps.indexOf(current);
+/** The furthest step the learner's got to on their part, as `Session::furthest` says. */
+export function furthest(session: Session): StepName {
+  if (session.passed) return "review";
+  return later(session.mode, session.furthest ?? session.step, session.step);
+}
+
+/** Whichever of two steps comes later in going through a problem this way. */
+function later(mode: Mode, a: StepName, b: StepName): StepName {
+  const steps = stepsFor(mode);
+  return steps.indexOf(a) > steps.indexOf(b) ? a : b;
+}
+
+/** Whether a step can be opened: any up to the furthest the learner's got to, back or forward. */
+export function reached(session: Session, step: StepName, project = false): boolean {
+  const steps = stepsFor(session.mode, project);
+  return steps.includes(step) && steps.indexOf(step) <= steps.indexOf(furthest(session));
+}
+
+/** The session at another step, remembering how far they'd got. */
+export function atStep(session: Session, step: StepName): Session {
+  return { ...session, step, furthest: later(session.mode, furthest(session), step) };
+}
+
+/**
+ * The session once code submitted on this device is graded, as the server's
+ * `record_submission_locked` leaves it: on to the next part, to reviewing it, or still testing.
+ * Once it's passed, what they try next doesn't undo that, or count against them.
+ */
+export function afterSubmission(session: Session, passed: boolean, partCount: number): Session {
+  const submissions = session.submissions + (session.passed ? 0 : 1);
+  if (passed && session.part < partCount - 1) {
+    return {
+      ...session,
+      submissions,
+      plans: [...session.plans, session.plan],
+      part: session.part + 1,
+      plan: "",
+      prediction: null,
+      step: "understand",
+      furthest: "understand",
+    };
+  }
+  return {
+    ...atStep(session, passed ? "review" : "test"),
+    submissions,
+    passed: session.passed || passed,
+  };
 }
 
 export const TASKS: Record<Task, string> = {
@@ -216,7 +259,7 @@ export function describeCase(ref: CaseRef): string {
  * reached while solving it, and every part once it's reviewed or in a review of it.
  */
 export function revealed(session: Session, count: number): number {
-  return session.mode === "solve" && session.step !== "review" ? session.part + 1 : count;
+  return session.mode === "solve" && furthest(session) !== "review" ? session.part + 1 : count;
 }
 
 /**
@@ -483,6 +526,14 @@ export function printedTooMuch(run: Run): string | null {
     return null;
   }
   return `It printed more than ${formatSize(run.cut_off)}, where output is cut off, so it couldn't be compared with the expected output.`;
+}
+
+/** How long until a problem comes back, briefly, as its ratings say, such as "4 days". */
+export function untilBack(ms: number): string {
+  const days = Math.max(0, Math.round(ms / 86_400_000));
+  if (days === 0) return "later today";
+  if (days < 60) return `${days} ${days === 1 ? "day" : "days"}`;
+  return `${Math.round(days / 30)} months`;
 }
 
 /** A number of bytes as a person would say it, such as 64 KiB, as the server says them. */

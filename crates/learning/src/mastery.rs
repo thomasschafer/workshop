@@ -235,6 +235,7 @@ mod tests {
 
     use super::*;
     use crate::schedule::DAY_MS;
+    use crate::schedule::Spacing;
 
     /// 2026-09-21 at 12:00 UTC.
     const NOW: i64 = 1_789_992_000_000;
@@ -292,12 +293,14 @@ mod tests {
                 key: "p/a",
                 track: &track,
                 skills: &both,
+                spacing: Spacing::Memory,
                 lesson: None,
             },
             ItemRef {
                 key: "p/b",
                 track: &track,
                 skills: &sums,
+                spacing: Spacing::Memory,
                 lesson: None,
             },
         ];
@@ -321,6 +324,7 @@ mod tests {
             key: "p/a",
             track: &track,
             skills: &sums,
+            spacing: Spacing::Memory,
             lesson: None,
         }];
         let attempts = [
@@ -364,12 +368,14 @@ mod tests {
                 key: "p/retired",
                 track: &track,
                 skills: &graphs,
+                spacing: Spacing::Memory,
                 lesson: None,
             },
             ItemRef {
                 key: "p/kept",
                 track: &track,
                 skills: &graphs,
+                spacing: Spacing::Memory,
                 lesson: None,
             },
         ];
@@ -415,12 +421,14 @@ mod tests {
                 key: "p/plain",
                 track: &track,
                 skills: &heaps,
+                spacing: Spacing::Memory,
                 lesson: None,
             },
             ItemRef {
                 key: "p/taught",
                 track: &track,
                 skills: &heaps,
+                spacing: Spacing::Memory,
                 lesson: Some("p/lesson"),
             },
         ];
@@ -458,6 +466,7 @@ mod tests {
                 key,
                 track: &track,
                 skills: &sums,
+                spacing: Spacing::Memory,
                 lesson: None,
             })
             .collect();
@@ -509,18 +518,21 @@ mod tests {
                 key: "p/fork-card",
                 track: &track,
                 skills: &os,
+                spacing: Spacing::Memory,
                 lesson: Some("p/processes"),
             },
             ItemRef {
                 key: "p/exec-card",
                 track: &track,
                 skills: &os,
+                spacing: Spacing::Memory,
                 lesson: Some("p/processes"),
             },
             ItemRef {
                 key: "p/paging-card",
                 track: &track,
                 skills: &os,
+                spacing: Spacing::Memory,
                 lesson: Some("p/virtual-memory"),
             },
             // An item with no lesson doesn't cover a topic, however well it's known.
@@ -528,6 +540,7 @@ mod tests {
                 key: "p/loose-card",
                 track: &track,
                 skills: &os,
+                spacing: Spacing::Memory,
                 lesson: None,
             },
         ];

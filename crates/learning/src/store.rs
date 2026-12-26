@@ -541,7 +541,9 @@ impl Store {
     pub fn schedules(&self) -> Result<BTreeMap<String, ItemSchedule>> {
         let connection = self.connection();
         let mut statement = connection.prepare(
-            "SELECT item, stability, difficulty, stability_fast, last_review, reviews, lapses
+            "SELECT item, stability, difficulty, stability_fast, last_review, reviews, lapses,
+                 (SELECT rating FROM attempts WHERE attempts.item = schedules.item
+                  ORDER BY answered_at DESC, id DESC LIMIT 1)
              FROM schedules",
         )?;
         let rows = statement.query_map([], |row| {
@@ -552,6 +554,7 @@ impl Store {
                     difficulty: row.get::<_, f64>(2)? as f32,
                     stability_fast: row.get::<_, f64>(3)? as f32,
                     last_review: row.get(4)?,
+                    last_rating: rating_in(row, 7)?,
                     reviews: row.get(5)?,
                     lapses: row.get(6)?,
                 },
@@ -659,17 +662,8 @@ impl Store {
                         OR (b.answered_at = a.answered_at AND b.id > a.id))
              )",
         )?;
-        let rows = statement.query_map([], |row| {
-            let rating: u32 = row.get(1)?;
-            let parsed = Rating::from_number(rating).ok_or_else(|| {
-                rusqlite::Error::FromSqlConversionFailure(
-                    1,
-                    rusqlite::types::Type::Integer,
-                    format!("{rating} isn't a rating").into(),
-                )
-            })?;
-            Ok((row.get::<_, String>(0)?, parsed))
-        })?;
+        let rows =
+            statement.query_map([], |row| Ok((row.get::<_, String>(0)?, rating_in(row, 1)?)))?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
@@ -1098,20 +1092,25 @@ pub fn validate_id(id: &str) -> Result<()> {
     Ok(())
 }
 
+/// The rating in a row's column, saved as its number.
+fn rating_in(row: &rusqlite::Row<'_>, column: usize) -> rusqlite::Result<Rating> {
+    let rating: u32 = row.get(column)?;
+    Rating::from_number(rating).ok_or_else(|| {
+        rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Integer,
+            format!("{rating} isn't a rating").into(),
+        )
+    })
+}
+
 fn row_to_attempt(row: &rusqlite::Row<'_>) -> rusqlite::Result<Attempt> {
-    let rating: u32 = row.get(4)?;
     Ok(Attempt {
         id: row.get(0)?,
         item: row.get(1)?,
         answered_at: row.get(2)?,
         duration_ms: row.get(3)?,
-        rating: Rating::from_number(rating).ok_or_else(|| {
-            rusqlite::Error::FromSqlConversionFailure(
-                4,
-                rusqlite::types::Type::Integer,
-                format!("{rating} isn't a rating").into(),
-            )
-        })?,
+        rating: rating_in(row, 4)?,
         response: row.get(5)?,
         seed: row.get::<_, Option<i64>>(6)?.map(|seed| seed as u64),
     })

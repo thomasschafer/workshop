@@ -15,7 +15,7 @@ pub use level::{SkillLevel, levels};
 pub use mastery::{Log, Outline, SkillMastery, history, mastery};
 pub use mistakes::{Mistake, MistakeSource, NewMistake};
 pub use plan::{Clock, ItemRef, LessonPlanRef, Limits, Progress, TrackPlan, due, plan};
-pub use schedule::{ItemSchedule, Rating, Scheduler};
+pub use schedule::{ItemSchedule, Rating, Scheduler, Spacing};
 pub use store::{
     Activity, Attempt, Flag, FlagChange, LessonCompletion, LessonRequest, LessonSkip, Retirement,
     RetirementChange, Store, standings,

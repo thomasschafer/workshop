@@ -391,7 +391,9 @@ test("submits, shows a small input it fails on, then passes and is reviewed", as
   await expect(phone.locator(".learn-verdict")).toHaveText("Solved: it passed every test.");
   await expect(phone.getByRole("region", { name: "Approach" })).toContainText("set");
   // Two submissions and a hint, so it's suggested it was hard.
-  await expect(phone.locator(".rating.suggested")).toHaveText("Hard");
+  const suggested = phone.locator(".rating.suggested");
+  await expect(suggested).toContainText("Hard");
+  await expect(suggested).toContainText("4 days");
 
   // Explained aloud, the solution is marked against the approach, with the code it explains,
   // and for how clearly it's put; its mistakes are kept, and the attempt is still the rating.
@@ -415,6 +417,53 @@ test("submits, shows a small input it fails on, then passes and is reviewed", as
   await phone.getByRole("button", { name: "Good" }).tap();
   await expect(phone.getByRole("region", { name: "Done" })).toContainText("comes back in about");
   await expect.poll(() => overviewStatus("sample/first-repeat")).toBe("done");
+});
+
+test("moves between a solved problem's steps without submitting again, then marks it as done", async () => {
+  const submissions: string[] = [];
+  phone.on("request", (request) => {
+    if (request.url().endsWith("/submit")) submissions.push(request.url());
+  });
+  const item = "/api/coding/items/sample/fewest-hops";
+  await phone.goto("/coding/sample/fewest-hops");
+  await expect(phone.locator(".step.current")).toHaveText("Understand");
+  await writeCode(
+    readFileSync("../packs/sample/items/coding/fewest-hops/reference.py", "utf8"),
+    item,
+  );
+  await phone.reload();
+  await phone.getByRole("button", { name: "Skip" }).tap();
+  await phone.getByRole("button", { name: "Next: code" }).tap();
+  const steps = phone.locator(".steps");
+  const step = (name: string) => steps.getByRole("button", { name, exact: true });
+  // Back to the plan and forward again, before it's submitted, but no further than the code.
+  await step("Plan").tap();
+  await expect(step("Test")).toBeDisabled();
+  await step("Code").tap();
+  await phone.getByRole("button", { name: "Submit" }).tap();
+  await expect(phone.locator(".step.current")).toHaveText("Review", { timeout: 30_000 });
+  expect(submissions).toHaveLength(1);
+
+  await step("Code").tap();
+  await expect(phone.locator(".cm-content")).toContainText("def ");
+  await step("Test").tap();
+  await expect(phone.getByText("It passed every test.")).toBeVisible();
+  await step("Understand").tap();
+  // Still open after a reload, and the problem can be finished from any step.
+  await phone.reload();
+  await expect(phone.locator(".step.current")).toHaveText("Understand");
+  await steps.getByRole("button", { name: "Mark as done" }).tap();
+  await expect(phone.locator(".learn-verdict")).toHaveText("Solved: it passed every test.");
+  await expect(phone.getByRole("region", { name: "Approach" })).toBeVisible();
+  // How long it stays away is on each rating, in view without scrolling to the end.
+  const finish = phone.getByRole("region", { name: "Mark as done" });
+  await expect(finish.getByRole("button", { name: "Good" })).toBeInViewport();
+  await expect(finish.getByRole("button", { name: "Good" })).toContainText("7 days");
+  await finish.getByRole("button", { name: "Good" }).tap();
+  await expect(phone.getByRole("region", { name: "Done" })).toContainText(
+    "comes back in about 7 days",
+  );
+  expect(submissions).toHaveLength(1);
 });
 
 /**
