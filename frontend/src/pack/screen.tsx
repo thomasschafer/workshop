@@ -46,7 +46,7 @@ export function PackScreen({
   }, [attempt]);
   const drafts = packs?.flatMap((pack) => pack.drafts) ?? [];
   return (
-    <Page title="Packs" onHome={onHome}>
+    <Page title="Packs" onHome={onHome} roomy>
       <section aria-labelledby="author-heading" class="pack-section">
         <h2 id="author-heading" class="tracks-heading">
           Author

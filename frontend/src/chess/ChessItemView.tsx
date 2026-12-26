@@ -388,6 +388,7 @@ function ChessChoiceView({
           <li key={choice}>
             <button
               type="button"
+              data-key={index + 1}
               class={`pill learn-choice ${
                 right === null
                   ? ""

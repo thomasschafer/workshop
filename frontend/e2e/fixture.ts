@@ -12,7 +12,7 @@ import { Chess } from "chess.js";
 const checkout = createHash("sha256")
   .update(resolve(import.meta.dirname))
   .digest();
-const SERVERS = 11;
+const SERVERS = 12;
 const FIRST_PORT = 20_000 + (checkout.readUInt16BE(0) % Math.floor(10_000 / SERVERS)) * SERVERS;
 const CHECKOUT_HOME = join(tmpdir(), `workshop-e2e-${checkout.toString("hex").slice(0, 12)}`);
 
@@ -66,6 +66,9 @@ export const TRACKS_HOME = `${CHECKOUT_HOME}-tracks`;
 /** An eleventh, for chess items, lessons, puzzles, play-it-out and PGN import. */
 export const CHESS_PORT = port(10);
 export const CHESS_HOME = `${CHECKOUT_HOME}-chess`;
+/** A twelfth, for the layout on a computer, with a home like the Coding track's. */
+export const DESKTOP_PORT = port(11);
+export const DESKTOP_HOME = `${CHECKOUT_HOME}-desktop`;
 
 const PUZZLE = `<html><body><main>
 <article class="day-desc"><h2>--- Day 4: Counting Lines ---</h2>

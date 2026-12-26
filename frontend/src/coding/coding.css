@@ -212,7 +212,7 @@
   white-space: nowrap;
 }
 
-.coding-review {
+.coding-review-step {
   padding-bottom: 0;
 }
 
@@ -234,8 +234,8 @@
   height: calc(100dvh - env(keyboard-inset-height, 0px));
 }
 
-.coding-problem.zen > .top,
-.coding-problem.zen > .steps,
+.coding-problem.zen > .coding-bar > .top,
+.coding-problem.zen > .coding-bar > .steps,
 .coding-problem.zen .coding-toolbar,
 .coding-problem.zen .coding-hints,
 .coding-problem.zen .coding-results,

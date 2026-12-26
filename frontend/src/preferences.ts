@@ -4,7 +4,7 @@ import { clampCodeScale } from "./zoom";
 export class DevicePreference<T extends string | boolean | number> {
   constructor(
     private readonly key: string,
-    private readonly fallback: T,
+    readonly fallback: T,
     /** Reads a stored value, or null if it isn't one this setting can take. */
     private readonly parse: (stored: string) => T | null,
   ) {}
@@ -45,6 +45,19 @@ export const keepScreenOn = flag("workshop:keep-screen-on", true);
 export const lineWrapping = flag("workshop:line-wrapping", false);
 /** Whether a wide screen shows the puzzle in a column beside the code, rather than as a tab. */
 export const problemBeside = flag("workshop:problem-beside", true);
+
+/** A share of the width, from 0 to 1. */
+function share(key: string, fallback: number): DevicePreference<number> {
+  return new DevicePreference<number>(key, fallback, (stored) => {
+    const value = Number(stored);
+    return stored.trim() !== "" && value > 0 && value < 1 ? value : null;
+  });
+}
+
+/** How much of a wide screen the puzzle takes, beside the code. */
+export const puzzleShare = share("workshop:puzzle-share", 0.4);
+/** How much of a wide screen a coding problem takes, beside its steps. */
+export const problemShare = share("workshop:problem-share", 0.36);
 
 /** How much the code editor's text is scaled from its usual size, by pinching or in settings. */
 export const codeScale = new DevicePreference<number>("workshop:code-scale", 1, (stored) => {

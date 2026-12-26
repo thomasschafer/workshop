@@ -3,10 +3,10 @@ import { isApple, matchShortcut, type ShortcutId } from "../shortcuts";
 
 /**
  * Runs the app's keyboard shortcuts, wherever the focus is. `handlers` says what each does now,
- * or null where it has nothing to do, such as running with no puzzle open: the key press is then
+ * or null, or nothing, where it has nothing to do, such as running with no puzzle open: the key press is then
  * left alone, to do what it otherwise would.
  */
-export function useShortcuts(handlers: Record<ShortcutId, (() => void) | null>): void {
+export function useShortcuts(handlers: Partial<Record<ShortcutId, (() => void) | null>>): void {
   const latest = useRef(handlers);
   latest.current = handlers;
   useEffect(() => {
@@ -15,7 +15,7 @@ export function useShortcuts(handlers: Record<ShortcutId, (() => void) | null>):
       if (event.repeat || event.isComposing) return;
       const id = matchShortcut(event, mac);
       const handler = id === null ? null : latest.current[id];
-      if (handler === null) return;
+      if (!handler) return;
       // Before the code's own keys, so a shortcut does the same thing with any keybindings.
       event.preventDefault();
       event.stopPropagation();

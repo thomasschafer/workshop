@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { CodeEditor } from "../editor";
 import { errorMessage } from "../errors";
 import type { EditorSettings } from "../hooks/useEditorSettings";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { WIDE } from "../layout";
 import type { VersionedSaver } from "../saver";
 import { codingApi } from "./api";
 import { EditorPane, projectFile } from "./editorPane";
@@ -43,6 +45,7 @@ export function ProjectFiles({
   const files = project.files;
   const open = openAt(project, file);
   // What each file has in it now, as it's typed, for marking what's changed and for search.
+  const wide = useMediaQuery(WIDE);
   const [texts, setTexts] = useState<Record<string, string>>(() =>
     Object.fromEntries(project.files.map((f) => [f.path, f.code.text])),
   );
@@ -135,21 +138,53 @@ export function ProjectFiles({
   return (
     <div class="project-files">
       <div class="project-bar">
-        <button
-          type="button"
-          class="project-switch"
-          aria-haspopup="true"
-          aria-expanded={menu}
-          aria-label={`File: ${current.path}. Switch file`}
-          onClick={() => setMenu((shown) => !shown)}
-        >
-          <span class="project-file-name">{current.path}</span>
-          {currentState ? <FileMark state={currentState} /> : null}
-          {current.read_only ? <span class="project-tag">tests · read-only</span> : null}
-          <span class="project-switch-arrow" aria-hidden="true">
-            {menu ? "▴" : "▾"}
-          </span>
-        </button>
+        {wide ? (
+          <>
+            <ul class="project-tabs" aria-label="Open files">
+              {files.map((file) => {
+                const marked = state(file);
+                return (
+                  <li key={file.path}>
+                    <button
+                      type="button"
+                      class={`project-tab ${file.path === current.path ? "current" : ""}`}
+                      aria-current={file.path === current.path ? "true" : undefined}
+                      title={file.read_only ? `${file.path}: tests, to read` : file.path}
+                      onClick={() => void switchTo(file.path)}
+                    >
+                      <span class="project-file-name">{file.path}</span>
+                      {marked ? <FileMark state={marked} /> : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <button
+              type="button"
+              class="text-button"
+              aria-expanded={menu}
+              onClick={() => setMenu((shown) => !shown)}
+            >
+              Search and add
+            </button>
+          </>
+        ) : (
+          <button
+            type="button"
+            class="project-switch"
+            aria-haspopup="true"
+            aria-expanded={menu}
+            aria-label={`File: ${current.path}. Switch file`}
+            onClick={() => setMenu((shown) => !shown)}
+          >
+            <span class="project-file-name">{current.path}</span>
+            {currentState ? <FileMark state={currentState} /> : null}
+            {current.read_only ? <span class="project-tag">tests · read-only</span> : null}
+            <span class="project-switch-arrow" aria-hidden="true">
+              {menu ? "▴" : "▾"}
+            </span>
+          </button>
+        )}
         <span class="project-count muted small">
           {files.length} files{changed > 0 ? ` · ${changed} changed` : ""}
         </span>

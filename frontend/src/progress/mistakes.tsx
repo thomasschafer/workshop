@@ -111,7 +111,7 @@ export function MistakesScreen({ onHome }: { onHome: () => void }) {
 
   if (log === null) {
     return (
-      <Page title="Mistakes" onHome={onHome}>
+      <Page title="Mistakes" onHome={onHome} roomy>
         <Loading error={error} onRetry={() => setAttempt((n) => n + 1)} />
       </Page>
     );
@@ -122,7 +122,7 @@ export function MistakesScreen({ onHome }: { onHome: () => void }) {
     (m) => kind === "" || (m.confirmed ?? m.suggested ?? "untagged") === kind,
   );
   return (
-    <Page title="Mistakes" onHome={onHome}>
+    <Page title="Mistakes" onHome={onHome} roomy>
       {stale ? (
         <p class="muted" role="status">
           Showing the last mistakes saved on this device; tag changes will sync when the server can

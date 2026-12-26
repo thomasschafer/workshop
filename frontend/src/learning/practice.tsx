@@ -1023,10 +1023,11 @@ function CardView({
                     ["good", "Good"],
                     ["easy", "Easy"],
                   ] as const
-                ).map(([rating, label]) => (
+                ).map(([rating, label], at) => (
                   <button
                     key={rating}
                     type="button"
+                    data-key={at + 1}
                     class={`pill rating ${rating}`}
                     onClick={() => {
                       if (rating === "again" && canRevisit && onRevisit) {
@@ -1192,7 +1193,12 @@ function CardView({
               {overWhy}
             </p>
           ) : null}
-          <button type="button" class="pill primary wide" onClick={() => setRevealed(true)}>
+          <button
+            type="button"
+            class="pill primary wide"
+            data-key="Space"
+            onClick={() => setRevealed(true)}
+          >
             Show answer
           </button>
           <span class="learn-links">
@@ -1296,6 +1302,7 @@ function ReadingView({
             <li key={choice}>
               <button
                 type="button"
+                data-key={index + 1}
                 class={`pill learn-choice ${
                   right === null
                     ? ""

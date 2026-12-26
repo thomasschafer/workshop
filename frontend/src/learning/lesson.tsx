@@ -209,6 +209,7 @@ function SegmentCheck({
             <li key={choice}>
               <button
                 type="button"
+                data-key={choiceIndex + 1}
                 class={`pill learn-choice ${choiceClass}`}
                 aria-pressed={chosen === choiceIndex}
                 disabled={answered}
@@ -709,6 +710,7 @@ function LessonBody({
             <li key={choice}>
               <button
                 type="button"
+                data-key={choiceIndex + 1}
                 class="pill learn-choice"
                 onClick={() =>
                   update((current) => answerGuess(lesson, current, guessIndex, choiceIndex))
@@ -721,6 +723,7 @@ function LessonBody({
         </ol>
         <button
           type="button"
+          data-key={guess.choices.length + 1}
           class="pill learn-choice lesson-not-sure"
           onClick={() => update((current) => answerGuess(lesson, current, guessIndex, null))}
         >

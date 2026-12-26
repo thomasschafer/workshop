@@ -134,6 +134,45 @@ const ICONS: Record<IconName, JSX.Element> = {
   ),
 };
 
+/** The screens' icons in the sidebar: Lucide's house, target, triangle-alert, pen-line and package. */
+const SCREEN_ICONS = {
+  home: (
+    <>
+      <path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8" />
+      <path d="M3 10a2 2 0 0 1 .709-1.528l7-6a2 2 0 0 1 2.582 0l7 6A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </>
+  ),
+  goals: (
+    <>
+      <circle cx="12" cy="12" r="10" />
+      <circle cx="12" cy="12" r="6" />
+      <circle cx="12" cy="12" r="2" />
+    </>
+  ),
+  mistakes: (
+    <>
+      <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3" />
+      <path d="M12 9v4" />
+      <path d="M12 17h.01" />
+    </>
+  ),
+  author: (
+    <>
+      <path d="M13 21h8" />
+      <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z" />
+    </>
+  ),
+  pack: (
+    <>
+      <path d="M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z" />
+      <path d="M12 22V12" />
+      <path d="m3.3 7 7.703 4.734a2 2 0 0 0 1.994 0L20.7 7" />
+    </>
+  ),
+} satisfies Record<string, JSX.Element>;
+
+export type ScreenIconName = keyof typeof SCREEN_ICONS;
+
 /**
  * A track's icon: a line drawing in the text's colour, so it follows the theme. Decorative, as
  * the track's name is always beside it. An icon this version doesn't know, such as from a newer
@@ -142,6 +181,15 @@ const ICONS: Record<IconName, JSX.Element> = {
 export function TrackIcon({ icon, size = 18 }: { icon: IconName; size?: number }) {
   const shapes = ICONS[icon];
   if (shapes === undefined) return null;
+  return <LineIcon icon={icon} shapes={shapes} size={size} />;
+}
+
+/** A screen's icon in the sidebar, drawn as the tracks' are. */
+export function ScreenIcon({ icon, size = 18 }: { icon: ScreenIconName; size?: number }) {
+  return <LineIcon icon={icon} shapes={SCREEN_ICONS[icon]} size={size} />;
+}
+
+function LineIcon({ icon, shapes, size }: { icon: string; shapes: JSX.Element; size: number }) {
   return (
     <svg
       class="track-icon"

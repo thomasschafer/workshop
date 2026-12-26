@@ -56,7 +56,7 @@ export function GoalsScreen({
 
   if (goals === null) {
     return (
-      <Page title="Goals" onHome={onHome}>
+      <Page title="Goals" onHome={onHome} roomy>
         <Loading error={error} onRetry={() => setAttempt((n) => n + 1)} />
       </Page>
     );
@@ -64,7 +64,7 @@ export function GoalsScreen({
   const shown = goal === null ? undefined : goals.find((g) => g.id === goal);
   if (shown) {
     return (
-      <Page title={shown.name} onHome={onHome}>
+      <Page title={shown.name} onHome={onHome} roomy>
         {stale ? (
           <p class="muted" role="status">
             Showing the last goals saved on this device.
@@ -78,7 +78,7 @@ export function GoalsScreen({
     );
   }
   return (
-    <Page title="Goals" onHome={onHome}>
+    <Page title="Goals" onHome={onHome} roomy>
       {stale ? (
         <p class="muted" role="status">
           Showing the last goals saved on this device.

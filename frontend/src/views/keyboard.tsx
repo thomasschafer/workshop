@@ -434,7 +434,7 @@ export function KeyboardToggle({ shown, onToggle }: { shown: boolean; onToggle: 
   return (
     <button
       type="button"
-      class={`round ${shown ? "selected" : ""}`}
+      class={`round keyboard-toggle ${shown ? "selected" : ""}`}
       aria-label={shown ? "Hide keyboard" : "Type"}
       onClick={onToggle}
     >

@@ -11,6 +11,9 @@ import { CodingScreen } from "../coding/screen";
 import { errorMessage } from "../errors";
 import { DesignScreen } from "../grading/design";
 import { LabScreen } from "../grading/lab";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { usePageKeys } from "../hooks/usePageKeys";
+import { ROOMY, WIDE } from "../layout";
 import { LessonScreen } from "../learning/lesson";
 import { type OpenLessonOptions, Practice, type PracticeFlow } from "../learning/practice";
 import { learning } from "../learning/sync";
@@ -24,8 +27,11 @@ import { RoundsScreen } from "../rounds/screen";
 import { UpdateCard } from "../views/update";
 import { Home } from "./home";
 import { pathOf, type Route, routeFor, routeOf } from "./routes";
+import { Sidebar } from "./sidebar";
 import { watchActivity } from "./sitting";
 import type { Destination, TrackId } from "./types";
+// Last, as it lays out for a wide screen what the screens above style for a phone.
+import "../desktop.css";
 
 /**
  * The screens the app moves between: the home screen, and each track's own. The address says
@@ -53,6 +59,9 @@ export function Shell({ boot: initialBoot }: { boot: Bootstrap }) {
 
   // Doing anything in the app keeps "I've got a while" on for the sitting.
   useEffect(() => watchActivity(), []);
+  usePageKeys();
+  const wide = useMediaQuery(WIDE);
+  const roomy = useMediaQuery(ROOMY);
 
   // If the app started from a service-worker-cached bootstrap (offline or slow-link 1.5s fallback),
   // refresh it quietly with backoff and whenever connectivity returns. Pauses while inside Advent
@@ -160,17 +169,20 @@ export function Shell({ boot: initialBoot }: { boot: Bootstrap }) {
     setRoute(next);
   };
 
-  // Back at home, by the button or the browser's back.
+  // Back at home, or gone from Advent of Code to another screen, by a button or the browser's
+  // back.
   const shownBefore = useRef(route.screen);
   useEffect(() => {
-    const left = shownBefore.current !== route.screen && route.screen === "home";
+    const left =
+      shownBefore.current !== route.screen &&
+      (route.screen === "home" || shownBefore.current === "advent-of-code");
     shownBefore.current = route.screen;
     if (!left || !connection.isOnline) return;
     rebooting.current = api.bootstrap().then(
-      // Only taken at home: Advent of Code would start over with it.
+      // Not taken in Advent of Code, which would start over with it.
       (fresh) => {
         writeCachedBootstrap(fresh);
-        if (routeRef.current.screen === "home") setBoot(fresh);
+        if (routeRef.current.screen !== "advent-of-code") setBoot(fresh);
       },
       (e: unknown) => {
         // What it started with still works; only changes made since are missed.
@@ -396,10 +408,25 @@ export function Shell({ boot: initialBoot }: { boot: Bootstrap }) {
         );
     }
   })();
+  // Writing code takes the room the sidebar's names would.
+  const atCode =
+    route.screen === "advent-of-code" || (route.screen === "coding" && route.item !== null);
   return (
-    <>
-      {screen}
+    <div class={`shell ${wide ? "wide" : ""}`}>
+      {wide ? (
+        <Sidebar
+          route={route}
+          narrow={!roomy || atCode}
+          onGo={(destination) => {
+            if (pathOf(routeFor(destination)) !== pathOf(routeRef.current)) void go(destination);
+          }}
+          onOpen={(next) => {
+            if (pathOf(next) !== pathOf(routeRef.current)) open(next);
+          }}
+        />
+      ) : null}
+      <div class="shell-screen">{screen}</div>
       <UpdateCard />
-    </>
+    </div>
   );
 }

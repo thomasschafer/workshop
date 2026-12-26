@@ -36,6 +36,7 @@ import { useSavedQuestions } from "./hooks/useSavedQuestions";
 import { useShortcuts } from "./hooks/useShortcuts";
 import { useTypeLookup } from "./hooks/useTypeLookup";
 import { useUiStateSaver } from "./hooks/useUiStateSaver";
+import { WIDE } from "./layout";
 import { getAocPuzzle, getHelpers, mergeAocPuzzle, putHelpers } from "./offline/db";
 import { refreshCachedBundles } from "./onDevice/bundles";
 import { findMissingModule, isUpToDate } from "./packages";
@@ -74,6 +75,7 @@ import { describeEnding, initialRunState, RunSheet } from "./views/run";
 import { Settings } from "./views/settings";
 import { Setup } from "./views/setup";
 import { ShortcutsModal } from "./views/shortcuts";
+import { useSplit } from "./views/splitter";
 import { Stack } from "./views/stack";
 import { StatusLine } from "./views/status";
 import { TypingBench } from "./views/typingBench";
@@ -115,13 +117,14 @@ export function App({
   );
   const [tab, setTab] = useState<Tab>(boot.state.tab);
   // On a wide screen the puzzle can have a column of its own, beside the other tabs.
-  const wide = useMediaQuery("(min-width: 1000px)");
+  const wide = useMediaQuery(WIDE);
   const [beside, setBeside] = useState(() => preferences.problemBeside.get());
   const online = useConnection();
   const zenMode = useZen((text) => notify("warn", text));
   const zen = zenMode.on;
   // In zen mode the puzzle has no column, so it's a tab there on any screen.
   const split = wide && !zen && beside;
+  const { panes, style: splitStyle, divider } = useSplit(preferences.puzzleShare, "Puzzle");
   const shownTab: Tab = split && tab === "problem" ? "code" : tab;
   const [models, setModels] = useState(boot.models);
   const [chosenDiscussModel, setDiscussModel] = useState(boot.state.discuss_model);
@@ -958,7 +961,11 @@ export function App({
   const sideBySide = split && !showPicker && problemView !== null;
 
   return (
-    <div class={`app ${sideBySide ? "split" : ""} ${zen ? "zen" : ""}`}>
+    <div
+      ref={panes}
+      class={`app ${sideBySide ? "split" : ""} ${zen ? "zen" : ""}`}
+      style={splitStyle}
+    >
       <Header
         showPicker={showPicker}
         puzzle={puzzle}
@@ -976,7 +983,12 @@ export function App({
         onHelp={() => setSheet(sheet === "help" ? null : "help")}
         onSettings={() => setSheet(sheet === "settings" ? null : "settings")}
       />
-      {sideBySide ? <aside class="side">{problemView}</aside> : null}
+      {sideBySide ? (
+        <>
+          <aside class="side">{problemView}</aside>
+          {divider}
+        </>
+      ) : null}
 
       <Tabs
         hidden={showPicker}

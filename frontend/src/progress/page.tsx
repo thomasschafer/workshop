@@ -12,15 +12,18 @@ export function Page({
   title,
   icon,
   onHome,
+  roomy = false,
   children,
 }: {
   title: string;
   icon?: TrackIconName;
   onHome: () => void;
+  /** Whether it's a list or a dashboard, which uses a wide screen's width, not text to read. */
+  roomy?: boolean;
   children: ComponentChildren;
 }) {
   return (
-    <div class="learn">
+    <div class={`learn ${roomy ? "roomy" : ""}`}>
       <header class="top">
         <span class="header-start">
           <HomeButton onHome={onHome} />

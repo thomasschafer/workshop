@@ -1,0 +1,48 @@
+.split-panes {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: calc(var(--side-share) * 100%) 1px minmax(0, 1fr);
+}
+
+.split-side,
+.split-main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.split-divider {
+  position: relative;
+  z-index: 2;
+  background: var(--border);
+  cursor: col-resize;
+  touch-action: none;
+}
+
+/* Wider than the line it draws, so it's easy to take hold of. */
+.split-divider::before {
+  content: "";
+  position: absolute;
+  inset: 0 -5px;
+}
+
+.split-divider::after {
+  content: "";
+  position: absolute;
+  inset: 0 -1px;
+  background: var(--accent);
+  opacity: 0;
+  transition: opacity 120ms ease;
+}
+
+.split-divider:hover::after,
+.split-divider:focus-visible::after,
+.split-divider.dragging::after {
+  opacity: 1;
+}
+
+.split-divider:focus-visible {
+  outline: none;
+}

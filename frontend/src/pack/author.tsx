@@ -76,7 +76,7 @@ export function AuthorScreen({ onHome }: { onHome: () => void }) {
 
   if (status === null) {
     return (
-      <Page title="Author" onHome={onHome}>
+      <Page title="Author" onHome={onHome} roomy>
         <Loading error={error} onRetry={() => setAttempt((n) => n + 1)} />
       </Page>
     );
@@ -90,7 +90,7 @@ export function AuthorScreen({ onHome }: { onHome: () => void }) {
   const packNames = new Map(status.packs.map((p) => [p.id, p.name]));
 
   return (
-    <Page title="Author" onHome={onHome}>
+    <Page title="Author" onHome={onHome} roomy>
       <section aria-labelledby="author-status-heading" class="pack-section">
         <h2 id="author-status-heading" class="tracks-heading">
           Status

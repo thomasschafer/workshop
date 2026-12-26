@@ -1,0 +1,1160 @@
+/* Workshop on a computer. Everything else is styled for a phone first; from `WIDE` in `layout.ts`
+   there's a sidebar, and room for panes side by side. */
+
+/* Only a wide screen has a layout around the screens: on a phone, they're the whole page. */
+.shell,
+.shell-screen,
+.coding-bar,
+.coding-review-diff,
+.coding-review-side {
+  display: contents;
+}
+
+/* What answers to a pointer hovering, and to moving about with the keyboard. */
+@media (hover: hover) and (pointer: fine) {
+  .pill,
+  .chip,
+  .step,
+  .track,
+  .home-link,
+  .coding-item,
+  .lesson-item,
+  .chess-hub-card,
+  .icon-button,
+  .tabs button,
+  .day {
+    transition:
+      background-color 120ms ease,
+      border-color 120ms ease,
+      color 120ms ease;
+  }
+
+  :is(.pill, .chip, .step):not(:disabled, .primary, .selected, .current):hover,
+  button:is(.track, .home-link, .coding-item, .lesson-item, .chess-hub-card, .day):not(
+    :disabled,
+    .selected
+  ):hover {
+    border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+    background: color-mix(in srgb, var(--accent) 7%, var(--surface));
+  }
+
+  :is(.pill.primary, .chip.selected, .step.current, .continue):not(:disabled):hover {
+    background: color-mix(in srgb, var(--accent) 88%, var(--fg));
+  }
+
+  .icon-button:hover {
+    color: var(--fg);
+  }
+
+  .tabs button:not(.selected):hover {
+    color: var(--fg);
+    background: color-mix(in srgb, var(--fg) 5%, transparent);
+  }
+
+  :is(.text-button, .learn-link):not(:disabled):hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  .learn-link:not(:disabled):hover,
+  summary:hover {
+    color: var(--fg);
+  }
+}
+
+:is(button, summary, a, [tabindex]):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (min-width: 1000px) {
+  .shell {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    min-height: 100dvh;
+    /* The width a page of text is easy to read at, and the most a list or dashboard uses. */
+    --text-page: 48rem;
+    --roomy-page: 76rem;
+    --page: var(--text-page);
+  }
+
+  .shell-screen {
+    /* Said outright, so it stays there when zen mode takes the sidebar away. */
+    grid-column: 2;
+    display: block;
+    min-width: 0;
+  }
+
+  .shell :is(.pane, .split-main, .split-side, .sidebar, .coding-results, .coding-io, .sheet-body) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--faint) transparent;
+  }
+
+  /* The sidebar */
+
+  .sidebar {
+    position: sticky;
+    top: 0;
+    width: 272px;
+    height: 100dvh;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 16px 12px;
+    border-right: 1px solid var(--border);
+    background: color-mix(in srgb, var(--surface) 55%, var(--bg));
+  }
+
+  .sidebar ul {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .sidebar-heading {
+    margin: 18px 10px 6px;
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--muted);
+  }
+
+  .sidebar-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    min-height: 36px;
+    padding: 6px 10px;
+    border: none;
+    border-radius: 8px;
+    background: none;
+    color: color-mix(in srgb, var(--fg) 82%, var(--muted));
+    font-size: 14px;
+    text-align: left;
+    transition:
+      background-color 120ms ease,
+      color 120ms ease;
+  }
+
+  .sidebar-link .track-icon {
+    color: var(--muted);
+    transition: color 120ms ease;
+  }
+
+  .sidebar-link:hover {
+    background: color-mix(in srgb, var(--fg) 6%, transparent);
+    color: var(--fg);
+  }
+
+  .sidebar-link[aria-current="page"] {
+    background: color-mix(in srgb, var(--accent) 15%, transparent);
+    color: var(--fg);
+    font-weight: 600;
+  }
+
+  .sidebar-link:hover .track-icon,
+  .sidebar-link[aria-current="page"] .track-icon {
+    color: var(--accent);
+  }
+
+  .sidebar-name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .sidebar-detail {
+    flex: none;
+    font-size: 11px;
+    font-weight: 400;
+    color: var(--muted);
+  }
+
+  .sidebar-foot {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: auto;
+    padding: 16px 10px 4px;
+  }
+
+  .sidebar-offline {
+    margin: 0;
+    font-size: 12px;
+    color: var(--warn);
+  }
+
+  .sidebar-week {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .sidebar-week-label {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Just the icons, to leave the room to the code. */
+  .sidebar.narrow {
+    width: 60px;
+    padding: 12px 10px;
+    align-items: stretch;
+  }
+
+  .sidebar.narrow :is(.sidebar-name, .sidebar-detail, .sidebar-week-label) {
+    display: none;
+  }
+
+  .sidebar.narrow .sidebar-link {
+    justify-content: center;
+    padding: 6px 0;
+    min-height: 38px;
+  }
+
+  .sidebar.narrow .sidebar-heading {
+    height: 1px;
+    margin: 10px 8px;
+    overflow: hidden;
+    background: var(--border);
+    color: transparent;
+  }
+
+  .sidebar.narrow .sidebar-foot {
+    padding: 12px 4px 4px;
+  }
+
+  .sidebar.narrow .sidebar-offline {
+    font-size: 9px;
+    text-align: center;
+  }
+
+  /* Zen mode is just the code. */
+  .shell:has(.zen) .sidebar {
+    display: none;
+  }
+
+  /* The sidebar has the way home. */
+  .shell.wide .home-button {
+    display: none;
+  }
+
+  /* Pages */
+
+  .learn.roomy,
+  .learn:has(.chess-hub) {
+    --page: var(--roomy-page);
+  }
+
+  .learn > .top,
+  .learn-content {
+    max-width: calc(var(--page) + 80px);
+    padding-inline: 40px;
+  }
+
+  .learn > .top {
+    min-height: 72px;
+    padding-top: 24px;
+    padding-bottom: 8px;
+  }
+
+  .learn > .top .app-title,
+  .home > .top .app-title {
+    font-size: 22px;
+    gap: 12px;
+  }
+
+  .learn > .banner {
+    width: calc(100% - 80px);
+    max-width: var(--page);
+    margin: 0 auto 8px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+  }
+
+  .learn-content {
+    padding-bottom: 64px;
+    gap: 20px;
+  }
+
+  .learn-prompt,
+  .learn-text {
+    font-size: 15px;
+    line-height: 1.65;
+  }
+
+  /* As wide as what it says, rather than the page. */
+  .pill.wide:not(.modal .pill) {
+    align-self: flex-start;
+    width: auto;
+    min-width: 13rem;
+  }
+
+  .learn-content > .pill,
+  .dictate,
+  .dictate > button {
+    align-self: flex-start;
+    width: auto;
+  }
+
+  .pill {
+    min-height: 40px;
+  }
+
+  /* An item to answer, set apart from the page as a card of its own; a chessboard has a shape
+     of its own already. */
+  .learn-item:not(:has(.chess-item)) {
+    padding: 28px 32px;
+    border: 1px solid var(--border);
+    border-radius: calc(var(--radius) * 1.4);
+    background: color-mix(in srgb, var(--surface) 45%, var(--bg));
+  }
+
+  .learn-answer {
+    padding: 20px 24px;
+  }
+
+  .learn-form textarea,
+  .written {
+    line-height: 1.55;
+  }
+
+  .tracks-heading {
+    font-size: 12px;
+  }
+
+  /* The key that presses a button, which `usePageKeys` listens for. It isn't part of the button's
+     name, which a screen reader would otherwise read it as. */
+  button[data-key]:not(:disabled)::after,
+  .key-hint {
+    flex: none;
+    display: inline-block;
+    min-width: 20px;
+    margin-left: 10px;
+    padding: 1px 6px;
+    border: 1px solid color-mix(in srgb, currentColor 30%, transparent);
+    border-radius: 5px;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 400;
+    line-height: 1.5;
+    text-align: center;
+    opacity: 0.75;
+  }
+
+  button[data-key]:not(:disabled)::after {
+    content: attr(data-key) / "";
+  }
+
+  .learn-choice {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    min-height: 52px;
+    padding: 12px 18px;
+    border-radius: var(--radius);
+  }
+
+  /* Home */
+
+  .home > .top,
+  .home-content {
+    max-width: calc(var(--roomy-page) + 80px);
+    padding-inline: 40px;
+  }
+
+  .home > .top {
+    min-height: 72px;
+    padding-top: 24px;
+  }
+
+  .home-content {
+    padding-bottom: 64px;
+  }
+
+  /* What to do next and the tracks, with the week and the rest down the side. */
+  .home-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 20rem;
+    grid-template-rows: auto auto auto 1fr;
+    align-items: start;
+    gap: 20px 32px;
+  }
+
+  .home-layout > .continue,
+  .home-layout > .home-tracks,
+  .home-layout > .home-problems {
+    grid-column: 1;
+  }
+
+  .home-layout > .continue {
+    grid-row: 1 / span 2;
+    align-self: stretch;
+    min-height: 168px;
+    justify-content: center;
+    padding: 28px 32px;
+    gap: 8px;
+  }
+
+  .home-layout .continue-title {
+    font-size: 28px;
+    line-height: 1.25;
+  }
+
+  .home-layout > .home-tracks {
+    grid-row: 3 / span 2;
+  }
+
+  .home-layout > :is(.week, .a-while, .home-progress) {
+    grid-column: 2;
+  }
+
+  .home-layout > .week {
+    order: -1;
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .home-tracks .tracks {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(17rem, 1fr));
+    gap: 12px;
+  }
+
+  .home-tracks .tracks li {
+    display: flex;
+  }
+
+  .track {
+    min-height: 84px;
+    padding: 16px 18px;
+  }
+
+  .track-icon-box {
+    width: 42px;
+    height: 42px;
+    border-radius: 10px;
+  }
+
+  .home-progress .home-link {
+    min-height: 0;
+    padding: 10px 14px;
+  }
+
+  .home-progress .home-link-summary {
+    font-size: 12px;
+  }
+
+  /* Lists */
+
+  .coding-filters {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+  }
+
+  .coding-filter-statuses {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin: 0;
+    padding: 0;
+    border: none;
+  }
+
+  .coding-filter-statuses .chip {
+    font-size: 13px;
+    padding: 6px 14px;
+  }
+
+  .coding-filter-count {
+    opacity: 0.65;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .coding-filters input {
+    flex: 0 1 18rem;
+    min-width: 0;
+    min-height: 38px;
+    padding: 6px 14px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+  }
+
+  /* A table of problems: name, kind, where it stands and how long it takes. */
+  .coding-list {
+    gap: 0;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    overflow: hidden;
+    background: var(--surface);
+  }
+
+  .coding-list li + li {
+    border-top: 1px solid var(--border);
+  }
+
+  .coding-list .coding-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 28rem);
+    align-items: center;
+    gap: 16px;
+    min-height: 48px;
+    padding: 10px 18px;
+    border: none;
+    border-left: 3px solid transparent;
+    border-radius: 0;
+    background: none;
+  }
+
+  .coding-list .coding-item:is(.in_progress, .due) {
+    border-left-color: var(--accent);
+  }
+
+  .coding-list .coding-item:not(:disabled):hover {
+    background: color-mix(in srgb, var(--accent) 8%, transparent);
+  }
+
+  .coding-list .coding-item:focus-visible {
+    outline-offset: -2px;
+  }
+
+  .coding-item-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .coding-item-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) 5rem;
+    gap: 16px;
+  }
+
+  .coding-item-dot {
+    display: none;
+  }
+
+  .coding-item-minutes {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .coding-item:is(.in_progress, .due) .coding-item-status {
+    color: var(--accent);
+    font-weight: 600;
+  }
+
+  .learn.roomy :is(.design-list, .tracks),
+  .learn-content :is(.lesson-list, .retired-items) {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(22rem, 1fr));
+    gap: 12px;
+  }
+
+  .learn.roomy :is(.design-list, .tracks) > li,
+  .lesson-list > li {
+    display: flex;
+  }
+
+  .learn.roomy .home-link,
+  .lesson-item {
+    padding: 16px 18px;
+    gap: 6px;
+  }
+
+  /* A page of text on a roomy screen keeps to a width that's easy to read. */
+  .learn.roomy .learn-content > :is(p, .learn-prompt, .design-intro, form) {
+    max-width: var(--text-page);
+  }
+
+  /* Problems: a workspace the height of the window, each pane scrolling by itself. */
+
+  .coding-problem.workspace {
+    height: 100dvh;
+    min-height: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .workspace > .coding-bar {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    min-height: 56px;
+    padding: 0 16px 0 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* One bar: the way back, the problem, its steps, then what to do with it. */
+  .workspace > .coding-bar > :is(.top, .steps),
+  .workspace > .coding-bar .steps-head {
+    display: contents;
+  }
+
+  .workspace .coding-bar .header-start {
+    order: 1;
+    flex: none;
+  }
+
+  .workspace .coding-bar .steps-title {
+    order: 2;
+    min-width: 0;
+    padding-left: 14px;
+    border-left: 1px solid var(--border);
+    font-size: 15px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .workspace .coding-bar .steps ol {
+    order: 3;
+    flex: none;
+    margin-left: auto;
+    gap: 2px;
+    padding: 3px;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface);
+  }
+
+  .workspace .coding-bar .step {
+    border: none;
+    padding: 5px 14px;
+  }
+
+  .workspace .coding-bar .steps-head .pill {
+    order: 4;
+    min-height: 34px;
+  }
+
+  .workspace .coding-bar .header-actions {
+    order: 5;
+    gap: 8px;
+  }
+
+  .workspace > .banner {
+    flex: none;
+    padding-inline: 20px;
+  }
+
+  .coding-problem.zen > .coding-bar,
+  .coding-problem.zen :is(.split-side, .split-divider) {
+    display: none;
+  }
+
+  .coding-problem.zen .split-panes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .split-side {
+    background: color-mix(in srgb, var(--surface) 35%, var(--bg));
+  }
+
+  .side-tabs {
+    flex: none;
+    padding: 6px 12px;
+  }
+
+  .side-tabs button {
+    flex: 0 0 auto;
+    padding: 5px 14px;
+    font-size: 13px;
+  }
+
+  .problem-pane {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 18px 22px 32px;
+  }
+
+  .problem-pane .coding-plan {
+    width: 100%;
+    padding: 10px 12px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+    line-height: 1.55;
+    resize: vertical;
+  }
+
+  .problem-pane .coding-part-bar {
+    padding: 0;
+  }
+
+  /* Always open here, so there's nothing to fold. */
+  .problem-pane > .coding-statement > summary {
+    display: none;
+  }
+
+  .problem-pane :is(.coding-hints) {
+    padding: 0 0 0 22px;
+    line-height: 1.6;
+  }
+
+  .problem-pane > .text-button {
+    align-self: flex-start;
+  }
+
+  .problem-pane .coding-io {
+    max-height: 18rem;
+  }
+
+  .split-side > .discuss {
+    padding: 14px 18px;
+  }
+
+  .split-main > .learn-content {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    max-width: none;
+    margin: 0;
+    padding: 24px 32px 40px;
+  }
+
+  .split-main > .learn-content > :not(.coding-finish, .learn-link) {
+    width: 100%;
+    max-width: 60rem;
+  }
+
+  .split-main .coding-plan {
+    min-height: 14rem;
+  }
+
+  .split-main .coding-toolbar {
+    padding: 8px 12px 0;
+  }
+
+  .split-main .coding-toolbar:empty {
+    display: none;
+  }
+
+  .coding-language select {
+    min-height: 32px;
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+
+  .split-main .coding-results {
+    flex: none;
+    max-height: 45%;
+    padding: 12px 20px 16px;
+  }
+
+  .split-main .coding-results .coding-case + .coding-case {
+    border-top: 1px solid var(--border);
+  }
+
+  .split-main .coding-actions {
+    flex: none;
+    align-items: center;
+    padding: 10px 16px;
+  }
+
+  .split-main .coding-actions .pill {
+    min-height: 38px;
+  }
+
+  .coding-give-up {
+    align-self: center;
+    margin-right: auto;
+  }
+
+  /* Two things to compare, such as what was expected and what came out, side by side. */
+  .coding-compare {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+    gap: 16px;
+  }
+
+  .coding-compare > * {
+    min-width: 0;
+  }
+
+  .split-main > .coding-review-step {
+    padding-bottom: 0;
+  }
+
+  .coding-finish {
+    margin: auto -32px 0;
+    padding: 16px 32px;
+    background: color-mix(in srgb, var(--surface) 60%, var(--bg));
+  }
+
+  .coding-finish .learn-ratings {
+    max-width: 40rem;
+  }
+
+  /* A project's files as tabs, as an editor has them. */
+  .project-tabs {
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    gap: 2px;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .project-bar {
+    padding: 8px 12px 0;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .project-tab {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 7px 12px;
+    border: none;
+    border-bottom: 2px solid transparent;
+    background: none;
+    color: var(--muted);
+  }
+
+  .project-tab:hover {
+    color: var(--fg);
+  }
+
+  .project-tab.current {
+    border-bottom-color: var(--accent);
+    color: var(--fg);
+  }
+
+  .project-tab .project-file-name {
+    font-size: 13px;
+  }
+
+  .project-bar > .text-button {
+    flex: none;
+    font-size: 13px;
+  }
+
+  /* Reviewing a change: the change, with the comments on it beside it. */
+  .learn.coding-review {
+    --page: var(--roomy-page);
+  }
+
+  .coding-review:has(.coding-review-side) > .learn-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 22rem;
+    align-items: start;
+    gap: 20px 32px;
+  }
+
+  .coding-review > .learn-content > :not(.coding-review-diff, .coding-review-side) {
+    grid-column: 1 / -1;
+    max-width: var(--text-page);
+  }
+
+  .coding-review-diff,
+  .coding-review-side {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+  }
+
+  .coding-review-side {
+    position: sticky;
+    top: 24px;
+    max-height: calc(100dvh - 48px);
+    overflow-y: auto;
+  }
+
+  .coding-review-side {
+    padding: 18px 20px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--surface) 45%, var(--bg));
+  }
+
+  .coding-review-side .learn-link {
+    align-self: flex-start;
+    padding: 0;
+  }
+
+  .coding-review-diff .project-bar {
+    border-bottom: none;
+  }
+
+  .diff-row {
+    min-height: 26px;
+  }
+
+  button.diff-row:hover {
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+
+  /* Design sessions and rounds: the work, with who's asking about it beside it. */
+  .learn:has(.design-coach) {
+    --page: var(--roomy-page);
+  }
+
+  .learn-content:has(> .design-coach) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(20rem, 26rem);
+    grid-auto-rows: auto;
+    align-items: start;
+    gap: 16px 32px;
+  }
+
+  .learn-content:has(> .design-coach) > * {
+    grid-column: 1;
+    max-width: none;
+  }
+
+  .learn-content:has(> .design-coach) > :is(.steps, .round-bar) {
+    grid-column: 1 / -1;
+  }
+
+  .learn-content > .design-coach {
+    grid-column: 2;
+    grid-row: 2 / span 20;
+    position: sticky;
+    top: 24px;
+    max-height: calc(100dvh - 48px);
+    overflow-y: auto;
+    padding: 18px 20px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: color-mix(in srgb, var(--surface) 45%, var(--bg));
+  }
+
+  .design-coach > .pill {
+    align-self: flex-start;
+  }
+
+  .round-bar ~ .design-coach {
+    top: 72px;
+    max-height: calc(100dvh - 96px);
+  }
+
+  .design-stage .written {
+    min-height: 20rem;
+  }
+
+  .learn-content > .steps {
+    max-width: none;
+    padding: 0 0 8px;
+  }
+
+  /* Chess: the board, as large as the window allows, with the rest beside it. */
+  .learn:has(.chess-item > .chess-board-wrap) {
+    --page: 68rem;
+  }
+
+  .chess-item:has(> .chess-board-wrap) {
+    display: grid;
+    grid-template-columns: minmax(0, min(36rem, 100dvh - 15rem)) minmax(18rem, 1fr);
+    align-items: start;
+    column-gap: 32px;
+    /* The board spans the rows beside it, and gaps between rows with nothing in them would add
+       up, so what's beside it is spaced by margins instead. */
+    row-gap: 0;
+  }
+
+  .chess-item > .chess-board-wrap {
+    grid-column: 1;
+    grid-row: 1 / span 24;
+    max-width: none;
+  }
+
+  .chess-item:has(> .chess-board-wrap) > :not(.chess-board-wrap) {
+    grid-column: 2;
+    margin-bottom: 14px;
+  }
+
+  .chess-item .chess-coord {
+    font-size: 12px;
+  }
+
+  .chess-hub {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(24rem, 1fr));
+    align-items: start;
+    gap: 28px 24px;
+  }
+
+  /* Goals, mistakes, and the packs' screens */
+
+  .learn.roomy .progress-list:not(.goal-skills) {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(24rem, 1fr));
+    align-items: start;
+    gap: 12px;
+  }
+
+  .progress-row {
+    background: var(--surface);
+  }
+
+  .pack-section > :is(p, form, .home-link) {
+    max-width: var(--text-page);
+  }
+
+  .learn.roomy .learn-content {
+    gap: 28px;
+  }
+
+  .progress-counts {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+    gap: 10px;
+  }
+
+  .progress-counts li {
+    padding: 12px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .progress-list.goal-skills {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(24rem, 1fr));
+    gap: 14px;
+  }
+
+  .goal-skill {
+    padding: 14px 16px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+
+  .goal-trend {
+    max-width: 52rem;
+  }
+
+  /* Selects drawn as the rest of the controls are. */
+  .shell select {
+    min-height: 36px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--surface);
+  }
+
+  /* Lessons */
+
+  .lesson-flow-card {
+    padding: 28px 32px;
+    gap: 18px;
+  }
+
+  .lesson-flow-actions {
+    display: flex;
+    flex-wrap: wrap;
+  }
+
+  .lesson-flow-actions .pill {
+    min-width: 9rem;
+  }
+
+  .lesson-title {
+    font-size: 26px;
+  }
+
+  .lesson-segment-title {
+    font-size: 22px;
+  }
+
+  /* Dialogs: a sheet along the bottom is for a thumb, so here it's a card like the rest. */
+
+  .modal-backdrop.sheet {
+    align-items: center;
+    padding: 32px;
+  }
+
+  .modal-backdrop.sheet .modal {
+    max-width: 44rem;
+    max-height: min(46rem, 100%);
+    border-bottom: 1px solid var(--border);
+    border-radius: 16px;
+    animation: modal-in 200ms ease-out;
+  }
+
+  .modal-backdrop.full .modal {
+    max-width: 44rem;
+    height: min(50rem, 100%);
+  }
+
+  .sheet-header {
+    padding: 14px 14px 6px 24px;
+  }
+
+  .sheet-body {
+    padding: 8px 24px 24px;
+  }
+
+  /* Advent of Code */
+
+  .app > .top {
+    min-height: 52px;
+    padding: 6px 16px 6px 20px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .app > .tabs {
+    padding: 6px 12px;
+  }
+
+  .app > .tabs button:not(.tab-column) {
+    flex: 0 0 auto;
+    padding: 6px 18px;
+  }
+
+  .app .problem.pane,
+  .side > .pane {
+    padding: 20px 24px 40px;
+  }
+
+  .picker {
+    max-width: 44rem;
+    padding-top: 16px;
+  }
+}
+
+/* A mouse and keyboard have no use for the buttons that bring up an on-screen keyboard. */
+@media (min-width: 1000px) and (hover: hover) and (pointer: fine) {
+  .coding-actions .keyboard-toggle {
+    display: none;
+  }
+
+  /* Nor for the room a finger needs to tap past the end of the longest line. */
+  .shell .editor .cm-content {
+    padding-right: 4ch;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shell *,
+  .shell *::before,
+  .shell *::after {
+    transition-duration: 0.01ms;
+  }
+}

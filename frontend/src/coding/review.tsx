@@ -3,6 +3,8 @@ import { ApiError, type Bootstrap } from "../api";
 import { errorMessage } from "../errors";
 import { MarkedView } from "../grading/marked";
 import { useConnection } from "../hooks/useConnection";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { WIDE } from "../layout";
 import { newId } from "../learning/local";
 import { Markdown } from "../learning/practice";
 import { HomeButton } from "../progress/page";
@@ -57,6 +59,7 @@ export function ReviewView({
   onTrack: (track: TrackId) => void;
 }) {
   const online = useConnection();
+  const wide = useMediaQuery(WIDE);
   const [session, setSession] = useState<ReviewSession>(opened.session);
   const sessionRef = useRef(session);
   sessionRef.current = session;
@@ -255,7 +258,7 @@ export function ReviewView({
           </div>
         ) : null}
         {current ? (
-          <>
+          <div class="coding-review-diff">
             <FileSwitcher
               files={files}
               current={current}
@@ -275,7 +278,7 @@ export function ReviewView({
                 Show the whole file
               </label>
             ) : null}
-            <p class="muted small">Tap a line to comment on it.</p>
+            <p class="muted small">{wide ? "Click" : "Tap"} a line to comment on it.</p>
             <DiffView
               key={current.path}
               path={current.path}
@@ -311,80 +314,82 @@ export function ReviewView({
                 setWriting(null);
               }}
             />
-          </>
+          </div>
         ) : null}
-        <OverallComment
-          serverDictation={boot.server_dictation}
-          onNotice={setNotice}
-          onDraft={(text) => {
-            drafts.current.overall = text;
-          }}
-          onAdd={addOverall}
-        />
-        <section class="coding-review-comments" aria-label="Your comments">
-          <h2 class="coding-subheading">
-            {comments.length === 0
-              ? "No comments yet"
-              : `Your ${comments.length === 1 ? "comment" : `${comments.length} comments`}`}
-          </h2>
-          <ul class="coding-comment-list">
-            {comments.map((comment) => (
-              <li key={comment.id} class="coding-comment">
-                <span class="coding-comment-place muted small">{commentPlace(comment)}</span>
-                <span class="coding-comment-text">{comment.text}</span>
-                <span class="coding-comment-actions">
-                  {comment.file !== null ? (
+        <div class="coding-review-side">
+          <OverallComment
+            serverDictation={boot.server_dictation}
+            onNotice={setNotice}
+            onDraft={(text) => {
+              drafts.current.overall = text;
+            }}
+            onAdd={addOverall}
+          />
+          <section class="coding-review-comments" aria-label="Your comments">
+            <h2 class="coding-subheading">
+              {comments.length === 0
+                ? "No comments yet"
+                : `Your ${comments.length === 1 ? "comment" : `${comments.length} comments`}`}
+            </h2>
+            <ul class="coding-comment-list">
+              {comments.map((comment) => (
+                <li key={comment.id} class="coding-comment">
+                  <span class="coding-comment-place muted small">{commentPlace(comment)}</span>
+                  <span class="coding-comment-text">{comment.text}</span>
+                  <span class="coding-comment-actions">
+                    {comment.file !== null ? (
+                      <button
+                        type="button"
+                        class="text-button"
+                        onClick={() => {
+                          if (comment.file !== current?.path) {
+                            setWriting(null);
+                            change((s) => ({ ...s, file: comment.file }));
+                          }
+                          setFocus({
+                            file: comment.file ?? "",
+                            line: comment.line,
+                            old: comment.old,
+                            at: Date.now(),
+                          });
+                        }}
+                      >
+                        Show
+                      </button>
+                    ) : null}
                     <button
                       type="button"
                       class="text-button"
-                      onClick={() => {
-                        if (comment.file !== current?.path) {
-                          setWriting(null);
-                          change((s) => ({ ...s, file: comment.file }));
-                        }
-                        setFocus({
-                          file: comment.file ?? "",
-                          line: comment.line,
-                          old: comment.old,
-                          at: Date.now(),
-                        });
-                      }}
+                      onClick={() =>
+                        change((s) => ({
+                          ...s,
+                          comments: s.comments.filter((c) => c.id !== comment.id),
+                        }))
+                      }
                     >
-                      Show
+                      Remove
                     </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    class="text-button"
-                    onClick={() =>
-                      change((s) => ({
-                        ...s,
-                        comments: s.comments.filter((c) => c.id !== comment.id),
-                      }))
-                    }
-                  >
-                    Remove
-                  </button>
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-        <span class="learn-actions">
-          <button
-            type="button"
-            class="pill primary wide"
-            disabled={!online || submitting || comments.length === 0}
-            onClick={() => void submit()}
-          >
-            {submitting ? "Marking…" : online ? "Have it marked" : "Marking needs the server"}
-          </button>
-        </span>
-        {problem ? (
-          <p class="error-text" role="alert">
-            {problem}
-          </p>
-        ) : null}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </section>
+          <span class="learn-actions">
+            <button
+              type="button"
+              class="pill primary wide"
+              disabled={!online || submitting || comments.length === 0}
+              onClick={() => void submit()}
+            >
+              {submitting ? "Marking…" : online ? "Have it marked" : "Marking needs the server"}
+            </button>
+          </span>
+          {problem ? (
+            <p class="error-text" role="alert">
+              {problem}
+            </p>
+          ) : null}
+        </div>
       </main>
     </div>
   );

@@ -82,6 +82,9 @@ async function openPuzzle(page: Page): Promise<void> {
   const day = page.locator(".day", { hasText: new RegExp(`^${DAY}$`) });
   const puzzle = page.locator(".problem").getByText("Lantern Rows");
   await day.or(puzzle).first().waitFor();
+  // The list opens at the latest event's year, which moves on from the puzzle's.
+  if (await day.isVisible())
+    await page.getByRole("button", { name: String(YEAR), exact: true }).click();
   if (await day.isVisible()) await day.click();
   await puzzle.waitFor();
 }
@@ -167,7 +170,13 @@ const executablePath = process.env.PLAYWRIGHT_CHROMIUM;
 const browser = await chromium.launch(executablePath ? { executablePath } : {});
 let token = "";
 const server = spawn(join(ROOT, "target", "debug", "workshop"), ["serve"], {
-  env: { ...process.env, WORKSHOP_HOME: HOME, RUST_LOG: process.env.RUST_LOG ?? "workshop=warn" },
+  env: {
+    ...process.env,
+    WORKSHOP_HOME: HOME,
+    RUST_LOG: process.env.RUST_LOG ?? "workshop=warn",
+    // After the invented puzzle's event and before the next, so home doesn't offer a real day's puzzle.
+    WORKSHOP_CALENDAR_NOW: String(Date.UTC(YEAR + 1, 5, 1) / 1000),
+  },
   stdio: ["ignore", "ignore", "inherit"],
 });
 try {

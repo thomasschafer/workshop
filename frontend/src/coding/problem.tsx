@@ -1,3 +1,4 @@
+import type { ComponentChildren } from "preact";
 import { useCallback, useEffect, useMemo, useRef, useState } from "preact/hooks";
 import {
   ApiError,
@@ -18,7 +19,10 @@ import { type CodeKeyboardState, useCodeKeyboard } from "../hooks/useCodeKeyboar
 import { useConnection } from "../hooks/useConnection";
 import { useConversation } from "../hooks/useConversation";
 import { type EditorSettings, useEditorSettings } from "../hooks/useEditorSettings";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useSavedQuestions } from "../hooks/useSavedQuestions";
+import { useShortcuts } from "../hooks/useShortcuts";
+import { WIDE } from "../layout";
 import { newId } from "../learning/local";
 import { sameOutput } from "../learning/output";
 import { Markdown } from "../learning/practice";
@@ -38,10 +42,12 @@ import {
 import * as preferences from "../preferences";
 import { HomeButton } from "../progress/page";
 import { LatestSaver, type VersionedSaver } from "../saver";
+import { type ShortcutId, shortcutLabel, withShortcut } from "../shortcuts";
 import { TrackIcon } from "../tracks/icons";
 import type { TrackId } from "../tracks/types";
 import { DictateButton } from "../views/dictate";
 import { CodeKeyboard, KeyboardToggle } from "../views/keyboard";
+import { SplitPanes } from "../views/splitter";
 import { StepNav } from "../views/steps";
 import { useZen, ZenButton, ZenExit, ZenKeyboardButton } from "../views/zen";
 import { codingApi } from "./api";
@@ -81,7 +87,7 @@ import {
   testOf,
   untilBack,
 } from "./steps";
-import { TutorSheet } from "./tutor";
+import { type TutorProps, TutorSheet, TutorView } from "./tutor";
 import type {
   Api,
   Case,
@@ -476,6 +482,10 @@ export function ProblemView({
   const savedQuestions = useSavedQuestions(boot.saved_questions);
   const editor = useRef<CodeEditor | null>(null);
   const settings = useEditorSettings(boot.editor, editor);
+  const wide = useMediaQuery(WIDE);
+  // The hints shown so far, for the part being worked on: the next one starts with none.
+  const [hintsShown, setHintsShown] = useState(0);
+  useEffect(() => setHintsShown(0), [session?.part]);
   const keyboard = useCodeKeyboard(editor);
   const zen = useZen(setNotice);
   const coding = session?.step === "code" && finished === null;
@@ -483,6 +493,15 @@ export function ProblemView({
   useEffect(() => {
     if (zen.on && !coding) zen.exit();
   }, [coding]);
+  /** Goes to the step before or after, among those that can be opened. */
+  const turnStep = (by: -1 | 1) => {
+    const current = sessionRef.current;
+    if (!current || finished || twistMarked) return;
+    const project = openedRef.current?.project != null;
+    const all = stepsFor(current.mode, project);
+    const to = all[all.indexOf(current.step) + by];
+    if (to && reached(current, to, project)) void change((s) => atStep(s, to), true);
+  };
   const enterZen = () => {
     setTutorOpen(false);
     // In the tap itself, as phones only open the keyboard for something the user started.
@@ -490,6 +509,15 @@ export function ProblemView({
     zen.enter();
   };
   const draftSaver = useRef<VersionedSaver | null>(null);
+  useShortcuts({
+    nextTab: () => turnStep(1),
+    previousTab: () => turnStep(-1),
+    zen: zen.on ? zen.exit : coding ? enterZen : null,
+    save: () => {
+      void saver.flush().catch(() => {});
+      void draftSaver.current?.flush().catch(() => {});
+    },
+  });
   const lastRun = useRef("");
   const tutor = useConversation(
     `workshop:tutor:${itemKey}`,
@@ -527,7 +555,7 @@ export function ProblemView({
             Offline
           </span>
         )}
-        {coding ? <ZenButton onClick={enterZen} /> : null}
+        {coding ? <ZenButton onClick={enterZen} shortcut={wide} /> : null}
       </span>
     </header>
   );
@@ -570,6 +598,11 @@ export function ProblemView({
     if (after) goTo(after);
   };
 
+  const showHint = () => {
+    setHintsShown((n) => n + 1);
+    void change((s) => ({ ...s, hints: s.hints + 1 }));
+  };
+
   const steps = stepsFor(session.mode, inProject);
   const offlineBanner = online ? null : (
     <div class="banner offline" role="status">
@@ -581,6 +614,7 @@ export function ProblemView({
     session,
     change,
     online,
+    wide,
     openTutor: () => setTutorOpen(true),
     notify: setNotice,
   };
@@ -706,6 +740,8 @@ export function ProblemView({
       }
       serverDictation={boot.server_dictation}
       onReview={() => goTo("review")}
+      hintsShown={hintsShown}
+      onHint={showHint}
     />
   ) : (
     <ReviewStep
@@ -747,33 +783,48 @@ export function ProblemView({
     />
   );
 
+  // On a wide screen the problem has a pane of its own, beside every step but the end.
+  const beside = wide && !done;
+  const partBar =
+    opened.part_count > 1 && session.mode === "solve" && !done ? (
+      <PartBar
+        part={session.passed ? opened.part_count : session.part}
+        count={opened.part_count}
+        reviewing={session.step === "review"}
+      />
+    ) : null;
+  const tutorProps: TutorProps = {
+    conversation: tutor,
+    models,
+    model,
+    onModel: setModel,
+    online,
+    saved: savedQuestions,
+  };
+
   return (
     <div
-      class={`learn coding-problem ${session.step === "code" || session.step === "test" ? "coding-at-code" : ""} ${zen.on ? "zen" : ""}`}
+      class={`learn coding-problem ${beside ? "workspace" : ""} ${session.step === "code" || session.step === "test" ? "coding-at-code" : ""} ${zen.on ? "zen" : ""}`}
     >
-      {header}
-      <StepNav
-        title={opened.label}
-        steps={steps}
-        current={session.step}
-        label={(step) => STEP_LABELS[step]}
-        reachable={(step) => reached(session, step, inProject) && !done}
-        onGo={goTo}
-        action={
-          session.passed && session.step !== "review" && !done ? (
-            <button type="button" class="pill primary" onClick={() => goTo("review")}>
-              Mark as done
-            </button>
-          ) : null
-        }
-      />
-      {opened.part_count > 1 && session.mode === "solve" && !done ? (
-        <PartBar
-          part={session.passed ? opened.part_count : session.part}
-          count={opened.part_count}
-          reviewing={session.step === "review"}
+      <div class="coding-bar">
+        {header}
+        <StepNav
+          title={opened.label}
+          steps={steps}
+          current={session.step}
+          label={(step) => STEP_LABELS[step]}
+          reachable={(step) => reached(session, step, inProject) && !done}
+          onGo={goTo}
+          action={
+            session.passed && session.step !== "review" && !done ? (
+              <button type="button" class="pill primary" onClick={() => goTo("review")}>
+                Mark as done
+              </button>
+            ) : null
+          }
         />
-      ) : null}
+      </div>
+      {beside ? null : partBar}
       {offlineBanner}
       {sessionConflict ? (
         <div class="banner" role="alert">
@@ -835,17 +886,30 @@ export function ProblemView({
           </button>
         </div>
       ) : null}
-      {body}
-      {tutorOpen ? (
-        <TutorSheet
-          conversation={tutor}
-          models={models}
-          model={model}
-          onModel={setModel}
-          online={online}
-          onClose={() => setTutorOpen(false)}
-          saved={savedQuestions}
-        />
+      {beside ? (
+        <SplitPanes
+          share={preferences.problemShare}
+          sideLabel="Problem"
+          side={
+            <SidePane
+              {...shared}
+              partBar={partBar}
+              tutor={tutorProps}
+              tutorOpen={tutorOpen}
+              onTutor={setTutorOpen}
+              serverDictation={boot.server_dictation}
+              hintsShown={hintsShown}
+              onHint={showHint}
+            />
+          }
+        >
+          {body}
+        </SplitPanes>
+      ) : (
+        body
+      )}
+      {tutorOpen && !beside ? (
+        <TutorSheet {...tutorProps} onClose={() => setTutorOpen(false)} />
       ) : null}
     </div>
   );
@@ -857,8 +921,170 @@ interface StepProps {
   /** Changes the session; with `now`, saves it straight away, settling once it's tried. */
   change: (update: (session: Session) => Session, now?: boolean) => Promise<void>;
   online: boolean;
+  /** Whether the problem's in a pane of its own beside the step, which needn't show it too. */
+  wide: boolean;
   openTutor: () => void;
   notify: (text: string) => void;
+}
+
+/** The pack's hints for the part being worked on, as far as they've been asked for. */
+interface HintProps {
+  hintsShown: number;
+  onHint: () => void;
+}
+
+/**
+ * The problem beside each step, on a wide screen: what it asks, its examples, hints and the
+ * plan, with the tutor a tab away, so neither covers the code.
+ */
+function SidePane({
+  opened,
+  session,
+  change,
+  notify,
+  serverDictation,
+  partBar,
+  tutor,
+  tutorOpen,
+  onTutor,
+  hintsShown,
+  onHint,
+}: StepProps &
+  HintProps & {
+    serverDictation: boolean;
+    partBar: ComponentChildren;
+    tutor: TutorProps;
+    tutorOpen: boolean;
+    onTutor: (open: boolean) => void;
+  }) {
+  const solving = session.mode === "solve";
+  const atCode = session.step === "code" || session.step === "test";
+  return (
+    <>
+      <div class="tabs side-tabs" role="tablist" aria-label="Beside the step">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={!tutorOpen}
+          class={tutorOpen ? "" : "selected"}
+          onClick={() => onTutor(false)}
+        >
+          Problem
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tutorOpen}
+          class={tutorOpen ? "selected" : ""}
+          onClick={() => onTutor(true)}
+        >
+          Tutor
+        </button>
+      </div>
+      {tutorOpen ? (
+        <TutorView {...tutor} />
+      ) : (
+        <div class="pane problem-pane">
+          {partBar}
+          <Statement opened={opened} session={session} />
+          {/* While it's being understood, its examples' outputs would give the answer away. */}
+          {solving && session.step !== "understand" ? (
+            <ProblemExamples opened={opened} part={session.part} />
+          ) : null}
+          {atCode && opened.project ? (
+            <PlanBox
+              opened={opened}
+              session={session}
+              change={change}
+              serverDictation={serverDictation}
+              notify={notify}
+            />
+          ) : atCode ? (
+            <PlanText plan={session.plan} />
+          ) : null}
+          {atCode ? (
+            <>
+              <HintList opened={opened} part={session.part} hintsShown={hintsShown} />
+              <HintButton
+                opened={opened}
+                part={session.part}
+                hintsShown={hintsShown}
+                onHint={onHint}
+              />
+            </>
+          ) : null}
+        </div>
+      )}
+    </>
+  );
+}
+
+/** The examples that apply on a part, or a project's tests to run. */
+function ProblemExamples({ opened, part }: { opened: Opened; part: number }) {
+  if (opened.project) return <ProjectTests opened={opened} part={part} />;
+  return (
+    <>
+      {applying(opened.parts, part).map((at) =>
+        (opened.parts[at]?.examples ?? []).map((example, index) => {
+          const name =
+            opened.part_count > 1
+              ? `Part ${at + 1}'s example ${index + 1}`
+              : `Example ${index + 1}`;
+          return (
+            <section key={`${at}-${example.input}`} aria-label={name}>
+              <h3 class="coding-subheading">{name}</h3>
+              <CaseIo api={opened.api} known={example} />
+            </section>
+          );
+        }),
+      )}
+    </>
+  );
+}
+
+function PlanText({ plan }: { plan: string }) {
+  if (!plan.trim()) return null;
+  return (
+    <section aria-label="Your plan">
+      <h3 class="coding-subheading">Your plan</h3>
+      <p class="coding-plan-text">{plan}</p>
+    </section>
+  );
+}
+
+function HintList({
+  opened,
+  part,
+  hintsShown,
+}: {
+  opened: Opened;
+  part: number;
+  hintsShown: number;
+}) {
+  const hints = (opened.parts[part]?.hints ?? []).slice(0, hintsShown);
+  if (hints.length === 0) return null;
+  return (
+    <ol class="coding-hints" aria-label="Hints">
+      {hints.map((hint) => (
+        <li key={hint}>{hint}</li>
+      ))}
+    </ol>
+  );
+}
+
+/** Shows the next hint, while there's another. */
+function HintButton({
+  opened,
+  part,
+  hintsShown,
+  onHint,
+}: HintProps & { opened: Opened; part: number }) {
+  if ((opened.parts[part]?.hints ?? []).length <= hintsShown) return null;
+  return (
+    <button type="button" class="text-button" onClick={onHint}>
+      {hintsShown === 0 ? "A hint" : "Another hint"}
+    </button>
+  );
 }
 
 function TutorButton({ online, openTutor }: Pick<StepProps, "online" | "openTutor">) {
@@ -954,7 +1180,13 @@ function CaseIo({ api, known }: { api: Api | null; known: Case }) {
  * Understanding the problem, or the part of it being started: working out by hand what its
  * first example prints, or in API mode, what its last call returns.
  */
-function UnderstandStep({ opened, session, change, onNext }: StepProps & { onNext: () => void }) {
+function UnderstandStep({
+  opened,
+  session,
+  change,
+  wide,
+  onNext,
+}: StepProps & { onNext: () => void }) {
   const part = opened.parts[session.part];
   const example = part?.examples[0];
   const api = opened.api;
@@ -975,7 +1207,7 @@ function UnderstandStep({ opened, session, change, onNext }: StepProps & { onNex
           it.
         </p>
       ) : null}
-      {opened.part_count > 1 ? (
+      {wide ? null : opened.part_count > 1 ? (
         <Statement opened={opened} session={session} />
       ) : (
         <Markdown text={part.prompt} class="learn-prompt" />
@@ -1044,6 +1276,7 @@ function PlanStep({
   session,
   change,
   online,
+  wide,
   openTutor,
   notify,
   boot,
@@ -1080,7 +1313,7 @@ function PlanStep({
           {session.no_twist}
         </p>
       ) : null}
-      <Statement opened={opened} session={session} open />
+      {wide ? null : <Statement opened={opened} session={session} open />}
       <form
         class="learn-form"
         onSubmit={(event) => {
@@ -1235,6 +1468,7 @@ function CodeStep({
   session,
   change,
   online,
+  wide,
   openTutor,
   itemKey,
   settings,
@@ -1251,36 +1485,38 @@ function CodeStep({
   serverDictation,
   notify,
   onReview,
-}: StepProps & {
-  itemKey: string;
-  settings: EditorSettings;
-  keyboard: CodeKeyboardState;
-  /** Leaves zen mode, while in it: just the code and the keyboard. */
-  zen: { onExit: () => void } | null;
-  editor: { current: CodeEditor | null };
-  draftSaver: { current: VersionedSaver | null };
-  onCodeSaved: (language: Language, code: VersionedFile) => void;
-  onLocalSubmit: (
-    passed: boolean,
-    graded: Graded,
-    buildNext: (baseVersion: number, now: number) => Session,
-  ) => Promise<Session>;
-  onLocalOpened: (opened: Opened) => void;
-  onRan: (summary: string) => void;
-  onReloaded: (opened: Opened) => void;
-  /** Changes the project as it's kept, as its files are saved or added. */
-  onProject: (update: (project: OpenedProject) => OpenedProject) => void;
-  serverDictation: boolean;
-  /** Goes on to reviewing it, having passed it or given up. */
-  onReview: () => void;
-}) {
+  hintsShown,
+  onHint,
+}: StepProps &
+  HintProps & {
+    itemKey: string;
+    settings: EditorSettings;
+    keyboard: CodeKeyboardState;
+    /** Leaves zen mode, while in it: just the code and the keyboard. */
+    zen: { onExit: () => void } | null;
+    editor: { current: CodeEditor | null };
+    draftSaver: { current: VersionedSaver | null };
+    onCodeSaved: (language: Language, code: VersionedFile) => void;
+    onLocalSubmit: (
+      passed: boolean,
+      graded: Graded,
+      buildNext: (baseVersion: number, now: number) => Session,
+    ) => Promise<Session>;
+    onLocalOpened: (opened: Opened) => void;
+    onRan: (summary: string) => void;
+    onReloaded: (opened: Opened) => void;
+    /** Changes the project as it's kept, as its files are saved or added. */
+    onProject: (update: (project: OpenedProject) => OpenedProject) => void;
+    serverDictation: boolean;
+    /** Goes on to reviewing it, having passed it or given up. */
+    onReview: () => void;
+  }) {
   const [busy, setBusy] = useState<"running" | "submitting" | null>(null);
   const [ran, setRan] = useState<Graded | null>(null);
   const [ranEngine, setRanEngine] = useState<string | null>(null);
   const [submitted, setSubmitted] = useState<Submitted | null>(null);
   const [submittedEngine, setSubmittedEngine] = useState<string | null>(null);
   const [runError, setRunError] = useState<string | null>(null);
-  const [hintsShown, setHintsShown] = useState(0);
   const [bundleTick, setBundleTick] = useState(0);
   const language = opened.languages.find((l) => l.id === session.language) ?? opened.languages[0];
   const testing = session.step === "test";
@@ -1307,6 +1543,8 @@ function CodeStep({
     if (!language && !project) return;
     setBusy("running");
     setRunError(null);
+    // Beside the tests' results, running the examples goes back to the code they're for.
+    if (testing) void change((s) => atStep(s, "code"), true);
     const hasLocal =
       opened.api === null &&
       project === null &&
@@ -1362,6 +1600,7 @@ function CodeStep({
   const submit = async () => {
     if (!language && !project) return;
     keyboard.show(false);
+    setRan(null);
     setBusy("submitting");
     setRunError(null);
     setSubmitted(null);
@@ -1470,31 +1709,38 @@ function CodeStep({
     }
   };
 
+  const ready = canRun && busy === null;
+  useShortcuts({
+    runSample: ready ? () => void runExamples() : null,
+    runReal: ready ? () => void submit() : null,
+  });
+
   if (!language && !project) return null;
-  // The hints for the part being worked on.
-  const partHints = opened.parts[session.part]?.hints ?? [];
-  const hints = partHints.slice(0, hintsShown);
+  const results = (
+    <TestResults
+      api={opened.api}
+      project={project !== null}
+      busy={busy === "submitting"}
+      submitted={submitted}
+      engine={submittedEngine}
+      error={runError}
+      canSubmit={canRun}
+      passed={session.passed}
+      wide={wide}
+      onBack={() => change((s) => atStep(s, "code"), true)}
+      onSubmit={() => void submit()}
+      onCancel={() => localRunner().cancel()}
+      onReview={onReview}
+    />
+  );
   return (
     <main class="coding-work">
       {zen ? <ZenExit onExit={zen.onExit} /> : null}
       {zen && settings.ownKeyboard && !keyboard.wanted ? (
         <ZenKeyboardButton onClick={() => keyboard.show(true)} />
       ) : null}
-      {testing ? (
-        <TestResults
-          api={opened.api}
-          project={project !== null}
-          busy={busy === "submitting"}
-          submitted={submitted}
-          engine={submittedEngine}
-          error={runError}
-          canSubmit={canRun}
-          passed={session.passed}
-          onBack={() => change((s) => atStep(s, "code"), true)}
-          onSubmit={() => void submit()}
-          onCancel={() => localRunner().cancel()}
-          onReview={onReview}
-        />
+      {testing && !wide ? (
+        results
       ) : (
         <>
           <div class="coding-toolbar">
@@ -1516,70 +1762,41 @@ function CodeStep({
                 </select>
               </label>
             ) : null}
-            <details class="coding-statement compact">
-              <summary>
-                {opened.part_count > 1 ? partOf(session.part, opened.part_count) : "Problem"}
-              </summary>
-              <Statement opened={opened} session={session} open={false} />
-              {project ? <ProjectTests opened={opened} part={session.part} /> : null}
-              {project
-                ? null
-                : applying(opened.parts, session.part).map((at) =>
-                    (opened.parts[at]?.examples ?? []).map((example, index) => {
-                      const name =
-                        opened.part_count > 1
-                          ? `Part ${at + 1}'s example ${index + 1}`
-                          : `Example ${index + 1}`;
-                      return (
-                        <section key={`${at}-${example.input}`} aria-label={name}>
-                          <h3 class="coding-subheading">{name}</h3>
-                          <CaseIo api={opened.api} known={example} />
-                        </section>
-                      );
-                    }),
-                  )}
-              {session.plan.trim() && !project ? (
-                <>
-                  <h3 class="coding-subheading">Your plan</h3>
-                  <p class="coding-plan-text">{session.plan}</p>
-                </>
-              ) : null}
-            </details>
-            {project ? (
-              <details class="coding-statement compact">
-                <summary>{project.task === "fix" ? "Diagnosis" : "Plan"}</summary>
-                <PlanBox
+            {wide ? null : (
+              <>
+                <details class="coding-statement compact">
+                  <summary>
+                    {opened.part_count > 1 ? partOf(session.part, opened.part_count) : "Problem"}
+                  </summary>
+                  <Statement opened={opened} session={session} open={false} />
+                  <ProblemExamples opened={opened} part={session.part} />
+                  {project ? null : <PlanText plan={session.plan} />}
+                </details>
+                {project ? (
+                  <details class="coding-statement compact">
+                    <summary>{project.task === "fix" ? "Diagnosis" : "Plan"}</summary>
+                    <PlanBox
+                      opened={opened}
+                      session={session}
+                      change={change}
+                      serverDictation={serverDictation}
+                      notify={notify}
+                    />
+                  </details>
+                ) : null}
+                <HintButton
                   opened={opened}
-                  session={session}
-                  change={change}
-                  serverDictation={serverDictation}
-                  notify={notify}
+                  part={session.part}
+                  hintsShown={hintsShown}
+                  onHint={onHint}
                 />
-              </details>
-            ) : null}
-            {partHints.length > hintsShown ? (
-              <button
-                type="button"
-                class="text-button"
-                onClick={() => {
-                  setHintsShown((n) => n + 1);
-                  change((s) => ({ ...s, hints: s.hints + 1 }));
-                }}
-              >
-                {hintsShown === 0 ? "A hint" : "Another hint"}
-              </button>
-            ) : null}
-            <button type="button" class="text-button" onClick={openTutor} disabled={!online}>
-              Tutor
-            </button>
+                <button type="button" class="text-button" onClick={openTutor} disabled={!online}>
+                  Tutor
+                </button>
+              </>
+            )}
           </div>
-          {hints.length > 0 ? (
-            <ol class="coding-hints" aria-label="Hints">
-              {hints.map((hint) => (
-                <li key={hint}>{hint}</li>
-              ))}
-            </ol>
-          ) : null}
+          {wide ? null : <HintList opened={opened} part={session.part} hintsShown={hintsShown} />}
           {project ? (
             <ProjectFiles
               key={session.part}
@@ -1604,7 +1821,9 @@ function CodeStep({
               statusHost={keyboard.statusHost}
             />
           ) : null}
-          {ran || runError ? (
+          {testing ? (
+            results
+          ) : ran || runError ? (
             <ExampleResults
               api={opened.api}
               project={project !== null}
@@ -1627,10 +1846,21 @@ function CodeStep({
             />
           ) : zen ? null : (
             <footer class="coding-actions">
+              {wide && testing && !session.passed ? (
+                <button
+                  type="button"
+                  class="learn-link coding-give-up"
+                  onClick={onReview}
+                  disabled={busy !== null}
+                >
+                  Give up and see how it's solved
+                </button>
+              ) : null}
               <button
                 type="button"
                 class="pill"
-                disabled={!canRun || busy !== null}
+                title={withShortcut("Run on what you can see", "runSample")}
+                disabled={!ready}
                 onClick={() => void runExamples()}
               >
                 {busy === "running"
@@ -1642,6 +1872,7 @@ function CodeStep({
                         ? "Run tests"
                         : "Run examples"
                     : "Running needs the server"}
+                {wide && canRun ? <KeyHint id="runSample" /> : null}
               </button>
               {busy !== null && hasLocalRunner ? (
                 <button type="button" class="pill" onClick={() => localRunner().cancel()}>
@@ -1651,17 +1882,29 @@ function CodeStep({
               {canRun ? (
                 <button
                   type="button"
-                  class="pill primary"
+                  class={wide && session.passed ? "pill" : "pill primary"}
+                  title={withShortcut("Run every test, the hidden ones too", "runReal")}
                   disabled={busy !== null}
                   onClick={() => void submit()}
                 >
-                  Submit
+                  {wide && session.passed ? "Submit again" : "Submit"}
+                  {wide ? <KeyHint id="runReal" /> : null}
                 </button>
               ) : (
                 <button type="button" class="pill primary" onClick={onReview}>
                   Review approach
                 </button>
               )}
+              {wide && session.passed ? (
+                <button
+                  type="button"
+                  class="pill primary"
+                  onClick={onReview}
+                  disabled={busy !== null}
+                >
+                  Next: review
+                </button>
+              ) : null}
               <KeyboardToggle
                 // Workshop's own keyboard takes the footer's place, so here it's only ever down.
                 shown={!settings.ownKeyboard && keyboard.wanted}
@@ -1672,6 +1915,15 @@ function CodeStep({
         </>
       )}
     </main>
+  );
+}
+
+/** The keys that do what a button does, inside it. Its title says them too, to be read out. */
+function KeyHint({ id }: { id: ShortcutId }) {
+  return (
+    <span class="key-hint" aria-hidden="true">
+      {shortcutLabel(id)}
+    </span>
   );
 }
 
@@ -1781,12 +2033,16 @@ function CaseView({ api, result }: { api: Api | null; result: CaseResult }) {
               <h3 class="coding-subheading">Input</h3>
               <pre class="coding-io">{result.input}</pre>
               {tooMuch ? null : (
-                <>
-                  <h3 class="coding-subheading">Expected</h3>
-                  <pre class="coding-io">{result.expected}</pre>
-                  <h3 class="coding-subheading">Got</h3>
-                  <pre class="coding-io">{result.run.stdout || "(nothing)"}</pre>
-                </>
+                <div class="coding-compare">
+                  <div>
+                    <h3 class="coding-subheading">Expected</h3>
+                    <pre class="coding-io">{result.expected}</pre>
+                  </div>
+                  <div>
+                    <h3 class="coding-subheading">Got</h3>
+                    <pre class="coding-io">{result.run.stdout || "(nothing)"}</pre>
+                  </div>
+                </div>
               )}
             </>
           )}
@@ -1860,6 +2116,7 @@ function TestResults({
   error,
   canSubmit,
   passed,
+  wide,
   onBack,
   onSubmit,
   onCancel,
@@ -1875,13 +2132,15 @@ function TestResults({
   canSubmit: boolean;
   /** Whether it's passed every test before, whatever's been submitted since. */
   passed: boolean;
+  /** Whether it's below the code, whose own buttons then do what its would. */
+  wide: boolean;
   onBack: () => void;
   onSubmit: () => void;
   onCancel: () => void;
   onReview: () => void;
 }) {
   return (
-    <div class="learn-content">
+    <div class={wide ? "coding-results test-results" : "learn-content"}>
       {busy ? (
         <p class="muted" role="status">
           {project
@@ -1891,7 +2150,7 @@ function TestResults({
       ) : null}
       {error ? <p class="error-text">{error}</p> : null}
       {submitted && !submitted.passed ? (
-        <section class="coding-results" aria-label="Test results">
+        <section class={wide ? "" : "coding-results"} aria-label="Test results">
           <h2 class="coding-subheading">
             {submitted.total > 0
               ? `Passed ${submitted.ran} of ${submitted.total}, then went wrong`
@@ -1918,34 +2177,38 @@ function TestResults({
       ) : !busy && !submitted && !error ? (
         <p class="muted">Submit to run it on the hidden tests.</p>
       ) : null}
-      <span class="learn-actions">
-        <button type="button" class="pill" onClick={onBack} disabled={busy}>
-          Back to the code
-        </button>
-        {busy ? (
-          <button type="button" class="pill" onClick={onCancel}>
-            Stop
-          </button>
-        ) : (
-          <button
-            type="button"
-            class={passed ? "pill" : "pill primary"}
-            onClick={onSubmit}
-            disabled={!canSubmit}
-          >
-            {submitted || error || passed ? "Submit again" : "Submit"}
-          </button>
-        )}
-        {passed ? (
-          <button type="button" class="pill primary" onClick={onReview} disabled={busy}>
-            Next: review
-          </button>
-        ) : null}
-      </span>
-      {passed ? null : (
-        <button type="button" class="learn-link" onClick={onReview} disabled={busy}>
-          Give up and see how it's solved
-        </button>
+      {wide ? null : (
+        <>
+          <span class="learn-actions">
+            <button type="button" class="pill" onClick={onBack} disabled={busy}>
+              Back to the code
+            </button>
+            {busy ? (
+              <button type="button" class="pill" onClick={onCancel}>
+                Stop
+              </button>
+            ) : (
+              <button
+                type="button"
+                class={passed ? "pill" : "pill primary"}
+                onClick={onSubmit}
+                disabled={!canSubmit}
+              >
+                {submitted || error || passed ? "Submit again" : "Submit"}
+              </button>
+            )}
+            {passed ? (
+              <button type="button" class="pill primary" onClick={onReview} disabled={busy}>
+                Next: review
+              </button>
+            ) : null}
+          </span>
+          {passed ? null : (
+            <button type="button" class="learn-link" onClick={onReview} disabled={busy}>
+              Give up and see how it's solved
+            </button>
+          )}
+        </>
       )}
     </div>
   );
@@ -1971,6 +2234,7 @@ function ReviewStep({
   opened,
   session,
   online,
+  wide,
   serverDictation,
   onFinish,
 }: StepProps & {
@@ -1987,7 +2251,7 @@ function ReviewStep({
   const recall = session.mode === "recall";
   const yours = recall ? undefined : opened.languages.find((l) => l.id === session.language);
   return (
-    <main class="learn-content coding-review">
+    <main class="learn-content coding-review-step">
       {recall ? null : (
         <p class={`learn-verdict ${session.passed ? "right" : "wrong"}`}>
           {session.passed
@@ -1999,7 +2263,9 @@ function ReviewStep({
               : "Not solved this time."}
         </p>
       )}
-      {opened.part_count > 1 ? <Statement opened={opened} session={session} open={false} /> : null}
+      {opened.part_count > 1 && !wide ? (
+        <Statement opened={opened} session={session} open={false} />
+      ) : null}
       <section aria-label="Your plan">
         {session.plans.map((plan, at) => (
           <div key={at}>
@@ -2018,12 +2284,6 @@ function ReviewStep({
           </>
         ) : null}
       </section>
-      {yours ? (
-        <details class="coding-statement">
-          <summary>Your code</summary>
-          <CodeBlock text={yours.code.text} language={yours.id} />
-        </details>
-      ) : null}
       {solution?.project ? (
         <section aria-label="Changes">
           <details class="coding-statement" open>
@@ -2044,12 +2304,6 @@ function ReviewStep({
             {opened.project?.task === "fix" ? "What was wrong" : "How it's solved"}
           </h2>
           <Markdown text={solution.approach} />
-          {reference ? (
-            <details class="coding-statement">
-              <summary>A solution</summary>
-              <CodeBlock text={reference.text} language={reference.language} />
-            </details>
-          ) : null}
           {solution.notes ? <Markdown text={solution.notes} class="muted" /> : null}
         </section>
       ) : (
@@ -2059,6 +2313,22 @@ function ReviewStep({
             : "How it's solved comes from the server, once it can be reached."}
         </p>
       )}
+      {yours || reference ? (
+        <div class="coding-compare">
+          {yours ? (
+            <details class="coding-statement" open={wide}>
+              <summary>Your code</summary>
+              <CodeBlock text={yours.code.text} language={yours.id} />
+            </details>
+          ) : null}
+          {reference ? (
+            <details class="coding-statement" open={wide}>
+              <summary>A solution</summary>
+              <CodeBlock text={reference.text} language={reference.language} />
+            </details>
+          ) : null}
+        </div>
+      ) : null}
       {recall ? null : aloud ? (
         <ExplainAloud
           itemKey={opened.key}
@@ -2132,6 +2402,7 @@ function TwistStep({
   session,
   change,
   online,
+  wide,
   notify,
   boot,
   itemKey,
@@ -2182,7 +2453,7 @@ function TwistStep({
   const keyboardShown = settings.ownKeyboard && keyboard.wanted;
   return (
     <main class="learn-content">
-      <Statement opened={opened} session={session} open={false} />
+      {wide ? null : <Statement opened={opened} session={session} open={false} />}
       <section class="coding-twist" aria-label="Twist">
         <h2 class="coding-subheading">{TWIST_KINDS[twist.kind]}</h2>
         <Markdown text={twist.prompt} class="learn-prompt" />

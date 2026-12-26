@@ -7,6 +7,7 @@
 }
 
 .learn > .top,
+.learn > .coding-bar > .top,
 .learn-content {
   width: 100%;
   max-width: 36rem;

@@ -72,7 +72,7 @@ function RoundList({ onHome, onOpen }: { onHome: () => void; onOpen: (item: stri
     </li>
   );
   return (
-    <Page title="Timed rounds" icon="timer" onHome={onHome}>
+    <Page title="Timed rounds" icon="timer" onHome={onHome} roomy>
       {overview === null ? (
         <Loading error={error} onRetry={() => setAttempt((n) => n + 1)} />
       ) : overview.items.length === 0 ? (
@@ -163,14 +163,14 @@ function RoundItem({
 
   if (opened === null) {
     return (
-      <Page title="Timed rounds" icon="timer" onHome={onHome}>
+      <Page title="Timed rounds" icon="timer" onHome={onHome} roomy>
         <Loading error={error} onRetry={() => setAttempt((n) => n + 1)} />
       </Page>
     );
   }
   if (opened.round) {
     return (
-      <Page title="Timed rounds" icon="timer" onHome={onHome}>
+      <Page title="Timed rounds" icon="timer" onHome={onHome} roomy>
         <RoundView
           opened={opened}
           round={opened.round}
@@ -181,7 +181,7 @@ function RoundItem({
     );
   }
   return (
-    <Page title="Timed rounds" icon="timer" onHome={onHome}>
+    <Page title="Timed rounds" icon="timer" onHome={onHome} roomy>
       <h2 class="design-stage-name">{opened.label}</h2>
       <section class="design-intro" aria-label="Timed round">
         <p class="muted">

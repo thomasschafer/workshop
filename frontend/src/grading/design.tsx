@@ -42,7 +42,7 @@ function DesignList({ onHome, onOpen }: { onHome: () => void; onOpen: (item: str
     gradingApi.designs().then(setItems, (e: unknown) => setError(errorMessage(e)));
   }, [attempt]);
   return (
-    <Page title="System design" icon="network" onHome={onHome}>
+    <Page title="System design" icon="network" onHome={onHome} roomy>
       {items === null ? (
         <Loading error={error} onRetry={() => setAttempt((n) => n + 1)} />
       ) : items.length === 0 ? (
@@ -105,13 +105,13 @@ function DesignItem({
 
   if (opened === null) {
     return (
-      <Page title="System design" icon="network" onHome={onHome}>
+      <Page title="System design" icon="network" onHome={onHome} roomy>
         <Loading error={error} onRetry={() => setAttempt((n) => n + 1)} />
       </Page>
     );
   }
   return (
-    <Page title="System design" icon="network" onHome={onHome}>
+    <Page title="System design" icon="network" onHome={onHome} roomy>
       {opened.session ? (
         <DesignSessionView
           opened={opened}

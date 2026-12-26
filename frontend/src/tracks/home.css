@@ -17,11 +17,15 @@
   padding: 8px 16px 4px;
 }
 
-.home-content {
-  padding: 12px 16px 32px;
+.home-content,
+.home-layout {
   display: flex;
   flex-direction: column;
   gap: 24px;
+}
+
+.home-content {
+  padding: 12px 16px 32px;
 }
 
 .continue {

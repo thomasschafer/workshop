@@ -13,7 +13,8 @@ import { notificationsStoppedDismissed } from "../preferences";
 import { useReloadSafety } from "../update";
 import { tracksApi } from "./api";
 import "./home.css";
-import { homeSnapshotKey, patchHome } from "./homeLocal";
+import { homeSnapshotKey } from "./homeLocal";
+import { loadedHome, useUpToDate } from "./homeState";
 import { TrackIcon } from "./icons";
 import type { Route } from "./routes";
 import { aWhile as hasAWhile, setAWhile } from "./sitting";
@@ -38,7 +39,6 @@ export function Home({
   const [stale, setStale] = useState(false);
   const [attempt, setAttempt] = useState(0);
 
-  const [learningVersion, setLearningVersion] = useState(0);
   const [outboxPending, setOutboxPending] = useState(() => outbox().pending);
   const [aWhile, setAWhileShown] = useState(() => hasAWhile());
   const [authorStatus, setAuthorStatus] = useState<AuthorStatus | null>(null);
@@ -77,6 +77,7 @@ export function Home({
         if (cancelled) return;
         fetchedFresh = true;
         setSnapshot(loaded);
+        loadedHome.value = loaded;
         setStale(false);
         setError(null);
         void putSnapshot(key, loaded);
@@ -110,14 +111,7 @@ export function Home({
     };
   }, [aWhile]);
 
-  useEffect(() => {
-    const unsubLearning = learning().subscribe(() => setLearningVersion((v) => v + 1));
-    const unsubOutbox = outbox().subscribe(() => setOutboxPending(outbox().pending));
-    return () => {
-      unsubLearning();
-      unsubOutbox();
-    };
-  }, []);
+  useEffect(() => outbox().subscribe(() => setOutboxPending(outbox().pending)), []);
 
   // So formatted items can be shown offline later, the renderer is fetched while online.
   useEffect(() => {
@@ -166,21 +160,7 @@ export function Home({
     }
   };
 
-  // Re-patch whenever local learning state changes (e.g. offline attempts just recorded).
-  void learningVersion;
-  const home = snapshot
-    ? patchHome(
-        snapshot,
-        state.deck,
-        state.attempts,
-        state.flagChanges,
-        state.retirementChanges,
-        Date.now(),
-        utcOffset(),
-        state.lessonCompletions,
-        state.lessonSkips,
-      )
-    : null;
+  const home = useUpToDate(snapshot);
 
   const next = home?.continue ?? null;
   return (
@@ -252,7 +232,7 @@ export function Home({
         ) : home === null ? (
           <p class="muted">Loading…</p>
         ) : (
-          <>
+          <div class="home-layout">
             {next ? (
               <button type="button" class="continue" onClick={() => onGo(next.destination)}>
                 <span class="continue-label">{next.long ? "Continue · long" : "Continue"}</span>
@@ -284,7 +264,7 @@ export function Home({
               </span>
             </label>
             {home.week ? <WeekProgress {...home.week} /> : null}
-            <section aria-labelledby="tracks-heading">
+            <section class="home-tracks" aria-labelledby="tracks-heading">
               <h2 id="tracks-heading" class="tracks-heading">
                 Tracks
               </h2>
@@ -304,7 +284,7 @@ export function Home({
                 ))}
               </ul>
             </section>
-            <section aria-labelledby="progress-heading">
+            <section class="home-progress" aria-labelledby="progress-heading">
               <h2 id="progress-heading" class="tracks-heading">
                 Progress
               </h2>
@@ -347,7 +327,7 @@ export function Home({
                 </p>
               </section>
             ) : null}
-          </>
+          </div>
         )}
       </main>
     </div>

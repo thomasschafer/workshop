@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "preact/hooks";
 import { type Bootstrap, ConnectionError, TimeoutError } from "../api";
 import { errorMessage } from "../errors";
 import { useConnection } from "../hooks/useConnection";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { WIDE } from "../layout";
 import { TrackLessons } from "../learning/lesson";
 import { ItemView, type OpenLessonOptions, SyncChip, useLearning } from "../learning/practice";
 import "../learning/practice.css";
@@ -139,7 +141,11 @@ export function CodingItems({
             >
               <span class="coding-item-name">{item.label}</span>
               <span class="coding-item-detail muted">
-                {kindOf(item)} · {statusOf(item)} · ~{item.minutes} min
+                <span class="coding-item-kind">{kindOf(item)}</span>
+                <span class="coding-item-dot"> · </span>
+                <span class="coding-item-status">{statusOf(item)}</span>
+                <span class="coding-item-dot"> · </span>
+                <span class="coding-item-minutes">~{item.minutes} min</span>
                 {!online ? capabilityLabel : ""}
               </span>
             </button>
@@ -150,12 +156,59 @@ export function CodingItems({
   );
 }
 
+/** Narrows a long list by where its items stand, each with how many there are, or by name. */
+function ItemFilters({
+  items,
+  status,
+  onStatus,
+  query,
+  onQuery,
+}: {
+  items: Listed[];
+  status: Status | null;
+  onStatus: (status: Status | null) => void;
+  query: string;
+  onQuery: (query: string) => void;
+}) {
+  const statuses = STATUS_ORDER.filter((s) => items.some((item) => item.status === s));
+  return (
+    <div class="coding-filters">
+      <fieldset class="coding-filter-statuses">
+        <legend class="visually-hidden">Show</legend>
+        {[null, ...statuses].map((s) => (
+          <button
+            key={s ?? "all"}
+            type="button"
+            class={`chip ${s === status ? "selected" : ""}`}
+            aria-pressed={s === status}
+            onClick={() => onStatus(s)}
+          >
+            {s === null ? "All" : STATUS[s]}{" "}
+            <span class="coding-filter-count">
+              {s === null ? items.length : items.filter((item) => item.status === s).length}
+            </span>
+          </button>
+        ))}
+      </fieldset>
+      <input
+        type="search"
+        aria-label="Find a problem"
+        placeholder="Find a problem"
+        value={query}
+        onInput={(event) => onQuery(event.currentTarget.value)}
+      />
+    </div>
+  );
+}
+
+/** The order the list goes in, by where each item stands. */
+const STATUS_ORDER: Status[] = ["in_progress", "due", "new", "done", "flagged"];
+
 /** What's in progress, then due, new, done and flagged, leaving out what's retired. */
 export function toDo(items: Listed[]): Listed[] {
-  const order: Status[] = ["in_progress", "due", "new", "done", "flagged"];
   return items
     .filter((item) => item.status !== "retired")
-    .sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status));
+    .sort((a, b) => STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status));
 }
 
 /** What sort of item it is, as the list says. */
@@ -260,6 +313,19 @@ function CodingList({
   };
 
   const items = overview ? toDo(overview.items) : null;
+  const wide = useMediaQuery(WIDE);
+  const [shownStatus, setShownStatus] = useState<Status | null>(null);
+  const [query, setQuery] = useState("");
+  const wanted = query.trim().toLowerCase();
+  // Only a wide screen has the filters, so a phone, or a narrowed window, lists everything.
+  const filtered =
+    items && wide
+      ? items.filter(
+          (item) =>
+            (shownStatus === null || item.status === shownStatus) &&
+            (wanted === "" || `${item.label} ${kindOf(item)}`.toLowerCase().includes(wanted)),
+        )
+      : items;
   const retired = overview ? overview.items.filter((item) => item.status === "retired") : [];
   const [bringing, setBringing] = useState<string | null>(null);
   const [bringError, setBringError] = useState<string | null>(null);
@@ -293,7 +359,7 @@ function CodingList({
   const showCachedOffline = !online && cachedProblems.size > 0;
 
   return (
-    <div class="learn">
+    <div class="learn roomy">
       <Header onHome={onHome} />
       <main class="learn-content">
         {online ? (
@@ -326,7 +392,25 @@ function CodingList({
                 server.
               </p>
             ) : null}
-            <CodingItems items={items} online={online} cached={cachedProblems} onOpen={onOpen} />
+            {wide ? (
+              <ItemFilters
+                items={items}
+                status={shownStatus}
+                onStatus={setShownStatus}
+                query={query}
+                onQuery={setQuery}
+              />
+            ) : null}
+            {filtered && filtered.length > 0 ? (
+              <CodingItems
+                items={filtered}
+                online={online}
+                cached={cachedProblems}
+                onOpen={onOpen}
+              />
+            ) : (
+              <p class="empty">Nothing matches.</p>
+            )}
           </>
         ) : null}
         {items && online ? (
