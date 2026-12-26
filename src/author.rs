@@ -283,7 +283,7 @@ pub fn pacing(learning: &Learning, pack: &Pack, pace_weeks: u32, now: i64) -> Re
         let threshold = MIN_UNTRIED.max(usize::try_from(wanted).unwrap_or(usize::MAX));
         (threshold, untried < threshold)
     };
-    let weeks_left = (started_last_28_days > 0).then(|| untried as f64 / pace);
+    let weeks_left = (started_last_28_days > 0).then_some(untried as f64 / pace);
 
     Ok(PackPacing {
         untried,

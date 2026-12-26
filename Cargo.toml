@@ -106,7 +106,6 @@ scraper.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
-shell-words.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
