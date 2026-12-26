@@ -456,7 +456,7 @@ test("moves between a solved problem's steps without submitting again, then mark
   await expect(phone.locator(".learn-verdict")).toHaveText("Solved: it passed every test.");
   await expect(phone.getByRole("region", { name: "Approach" })).toBeVisible();
   // How long it stays away is on each rating, in view without scrolling to the end.
-  const finish = phone.getByRole("region", { name: "Mark as done" });
+  const finish = phone.getByRole("region", { name: "Finish the problem" });
   await expect(finish.getByRole("button", { name: "Good" })).toBeInViewport();
   await expect(finish.getByRole("button", { name: "Good" })).toContainText("7 days");
   await finish.getByRole("button", { name: "Good" }).tap();

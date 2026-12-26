@@ -18,7 +18,8 @@ let context: BrowserContext;
 let page: Page;
 
 const ITEM = "sample/first-repeat";
-const mod = process.platform === "darwin" ? "Meta" : "Control";
+/** The key shortcuts are held with, as the app works it out from the browser. */
+let mod: "Meta" | "Control";
 
 test.beforeAll(async ({ browser }) => {
   context = await browser.newContext({
@@ -28,6 +29,7 @@ test.beforeAll(async ({ browser }) => {
   page = await context.newPage();
   const token = readFileSync(join(DESKTOP_HOME, "config", "token"), "utf8").trim();
   await page.goto(`/?token=${token}`);
+  mod = (await page.evaluate(() => /Mac/.test(navigator.platform))) ? "Meta" : "Control";
 });
 
 test.afterAll(async () => {

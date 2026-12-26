@@ -2348,7 +2348,7 @@ function ReviewStep({
           Explain your solution aloud, to be marked
         </button>
       )}
-      <section class="coding-finish" aria-label="Mark as done">
+      <section class="coding-finish" aria-label="Finish the problem">
         <h2>Mark as done: {recall ? "did your plan match?" : "how did it go?"}</h2>
         <div class="learn-ratings">
           {RATINGS.map(([rating, label]) => (
