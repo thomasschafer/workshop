@@ -214,7 +214,7 @@ mod tests {
         );
         assert_eq!(overview().await, "due");
 
-        // A card can't be retired this way, and nothing sent with it is kept.
+        // A card can't be retired this way, but the attempt sent with it is kept.
         let card = serde_json::json!({
             "attempts": [{
                 "id": "5f0c2a8e-4a51-4c3e-9d0b-1f6b2f0f8a73",
@@ -230,15 +230,9 @@ mod tests {
                 "retired": true,
             }],
         });
-        let refused = send(&router, sync_request(&card)).await;
-        assert!(!refused.status().is_success());
-        let error = json(refused).await;
-        assert!(
-            error["error"].as_str().unwrap().contains("no fixed answer"),
-            "{error}"
-        );
-        let deck = json(send(&router, sync_request(&serde_json::json!({}))).await).await;
-        assert!(deck["schedules"]["sample/binary-heap-costs"].is_null());
+        let deck = json(send(&router, sync_request(&card)).await).await;
+        assert!(deck["retirements"]["sample/binary-heap-costs"].is_null());
+        assert_eq!(deck["schedules"]["sample/binary-heap-costs"]["reviews"], 1);
     }
 
     #[tokio::test]

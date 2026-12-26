@@ -803,7 +803,7 @@ fn brief(
         retired
             .iter()
             .copied()
-            .filter(|item| item.kind.has_fixed_answer()),
+            .filter(|item| item.has_fixed_answer()),
         |_, retired| {
             let hardest = retired
                 .iter()

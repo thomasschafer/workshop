@@ -884,8 +884,10 @@ impl Learning {
     /// they were made. Another device may have retired an item or brought it back first, so a
     /// change to where it already stands is left out, rather than refused, which would keep
     /// everything else the device sent from being recorded. Only an item with a fixed answer
-    /// can be retired this way, by the attempt answering it right that has the change's id;
-    /// anything else is refused.
+    /// can be retired this way, by the attempt answering it right that has the change's id. Any
+    /// other retirement is a mistake in the app, so it's logged as an error and left out too:
+    /// refused, the device would send it again with everything it did afterwards, and none of
+    /// that would ever be recorded.
     fn retirements_to_record(
         &self,
         attempts: &[Attempt],
@@ -909,12 +911,13 @@ impl Learning {
             }
             if change.retired {
                 if let Some(item) = items.get(&change.item)
-                    && !item.kind.has_fixed_answer()
+                    && !item.has_fixed_answer()
                 {
-                    bail!(
-                        "{} can't be retired from practice, as it has no fixed answer",
+                    tracing::error!(
+                        "left out retiring {} from practice, as it has no fixed answer",
                         change.item
                     );
+                    continue;
                 }
                 let by_easy_attempt = attempts
                     .iter()
@@ -923,11 +926,12 @@ impl Learning {
                         a.id == change.id && a.item == change.item && a.rating == Rating::Easy
                     });
                 if !by_easy_attempt {
-                    bail!(
-                        "retiring {} needs the attempt it was retired by, rated easy, with the id {}",
+                    tracing::error!(
+                        "left out retiring {}, which needs the attempt it was retired by, rated easy, with the id {}",
                         change.item,
                         change.id
                     );
+                    continue;
                 }
             }
             let retired = standings.get(&change.item).is_some_and(|r| r.is_retired());
@@ -3171,40 +3175,54 @@ mod tests {
     fn retires_from_a_sync_only_items_with_a_fixed_answer_by_an_easy_attempt() {
         let dir = tempfile::tempdir().unwrap();
         let learning = learning(dir.path());
-        let refused = |attempt: Attempt, change: RetirementChange| {
+        let sync = |attempt: Attempt, change: RetirementChange| {
             let request = SyncRequest {
                 attempts: vec![attempt],
                 retirements: vec![change],
                 ..Default::default()
             };
-            learning.sync(&request, clock(NOW)).unwrap_err().to_string()
+            learning.sync(&request, clock(NOW)).unwrap()
         };
-        // A card, mental maths and a coding problem retire otherwise, or never.
-        for item in [
+        // A card, mental maths, a pool of chess positions and a coding problem retire otherwise,
+        // or never. What was done is still recorded, so the device isn't left sending it forever.
+        for (n, item) in [
             "sample/stable-sorting",
             "sample/times-eleven",
+            "sample/back-rank-pool",
             "sample/islands",
-        ] {
-            let easy = attempt("1", item, NOW, Rating::Easy);
-            let why = refused(easy.clone(), retire(&easy));
-            assert!(why.contains("no fixed answer"), "{why}");
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let easy = attempt(&format!("not-fixed-{n}"), item, NOW, Rating::Easy);
+            let deck = sync(easy.clone(), retire(&easy));
+            assert!(deck.retirements.is_empty(), "{item}");
+            assert_eq!(learning.store().attempts(item).unwrap(), [easy]);
         }
         // Code to read retires only by an attempt rated easy, with the change's id.
-        let good = attempt("2", "sample/negative-division", NOW, Rating::Good);
-        let why = refused(good.clone(), retire(&good));
-        assert!(why.contains("rated easy"), "{why}");
-        let easy = attempt("3", "sample/negative-division", NOW, Rating::Easy);
+        let good = attempt("2", "sample/lazy-map", NOW, Rating::Good);
+        assert!(sync(good.clone(), retire(&good)).retirements.is_empty());
+        let easy = attempt("3", "sample/lazy-map", NOW, Rating::Easy);
         let other = RetirementChange {
             id: "attempt-other".to_owned(),
             ..retire(&easy)
         };
-        let why = refused(easy, other);
-        assert!(why.contains("rated easy"), "{why}");
-        // Nothing in a refused sync is recorded.
+        assert!(sync(easy, other).retirements.is_empty());
         assert!(learning.store().retirement_changes().unwrap().is_empty());
-        assert!(learning.store().all_attempts().unwrap().is_empty());
 
-        // Rated easy without retiring, it's only sent further off than a right answer was.
+        // A chess question with choices has one answer too.
+        let easy = attempt("chess", "sample/opposition", NOW, Rating::Easy);
+        let deck = sync(easy.clone(), retire(&easy));
+        assert_eq!(
+            deck.retirements["sample/opposition"],
+            Retirement::Retired { at: NOW }
+        );
+    }
+
+    #[test]
+    fn sends_a_fixed_answer_rated_easy_further_off_without_retiring_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let learning = learning(dir.path());
         let easy = attempt("4", "sample/negative-division", NOW, Rating::Easy);
         let good = attempt("5", "sample/both-heads", NOW, Rating::Good);
         let request = SyncRequest {

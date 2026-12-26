@@ -104,14 +104,6 @@ impl Kind {
         matches!(self, Self::Coding | Self::Codebase)
     }
 
-    /// Whether an item of this kind has one fixed answer that the app marks itself: code to
-    /// read and probability questions. Seen again, such an item soon tests memory of its answer
-    /// rather than the concept, so a right answer offers retiring it, as well as sending it
-    /// further off. Mental maths is made afresh each time, and cards are marked by the learner.
-    pub fn has_fixed_answer(self) -> bool {
-        matches!(self, Self::Reading | Self::Probability)
-    }
-
     fn sections(self) -> &'static [(&'static str, bool)] {
         // (heading, required)
         match self {
@@ -389,6 +381,19 @@ struct SimulationFields {
 const TRIALS: std::ops::RangeInclusive<u32> = 1_000..=2_000_000;
 
 impl Item {
+    /// Whether it has one fixed answer that the app marks itself: code to read, a probability
+    /// question, or a chess question with choices. Seen again, such an item soon tests memory of
+    /// its answer rather than the concept, so a right answer offers retiring it, as well as
+    /// sending it further off. Mental maths is made afresh each time, a chess pool draws another
+    /// position, and cards are marked by the learner.
+    pub fn has_fixed_answer(&self) -> bool {
+        match &self.content {
+            Content::Reading(_) | Content::Probability(_) => true,
+            Content::Chess(chess) => matches!(chess.shape, crate::ChessShape::Choice(_)),
+            _ => false,
+        }
+    }
+
     /// Reads an item from its file. `default_id` is what it's called if its front matter
     /// doesn't say, from its file or directory name, and `read` gives the text of a file the
     /// item refers to, relative to the item's directory, or says why it can't.
